@@ -1,0 +1,351 @@
+{
+  "info": {
+    "name": "Container Monitoring — JWT & RBAC Tests",
+    "_postman_id": "container-jwt-rbac-2026",
+    "description": "Thứ tự: 1) node src/scripts/seedRoles.js  2) npm run dev  3) Điền ADMIN_EMAIL / ADMIN_PASSWORD (tài khoản Admin seed)  4) Chạy folder từ trên xuống.\n\nOTP: nếu server chưa cấu hình email (dev), OTP trả trong response và tự lưu vào {{OTP}}. Nếu gửi email thật: lấy OTP từ mail rồi điền {{OTP}}, hoặc: redis-cli GET otp:test_driver@gmail.com",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "BASE_URL", "value": "http://localhost:3000" },
+    { "key": "EMAIL", "value": "test_driver@gmail.com" },
+    { "key": "PASSWORD", "value": "Test@12345" },
+    { "key": "OTP", "value": "" },
+    { "key": "TOKEN", "value": "" },
+    { "key": "ADMIN_EMAIL", "value": "admin@example.com" },
+    { "key": "ADMIN_PASSWORD", "value": "" },
+    { "key": "ADMIN_TOKEN", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Đăng ký (Register Flow)",
+      "item": [
+        {
+          "name": "1.1 ✅ Yêu cầu OTP → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const j = pm.response.json();",
+            "if (j.otp) { pm.collectionVariables.set('OTP', j.otp); console.log('OTP dev đã lưu vào {{OTP}}'); }"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{EMAIL}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/otp", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "otp"] },
+            "description": "Kỳ vọng 200. Rate limit: 3 lần / 10 phút."
+          }
+        },
+        {
+          "name": "1.2 ✅ Đăng ký bằng OTP → 201",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('201', () => pm.response.to.have.status(201));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Tài xế Test\",\n  \"email\": \"{{EMAIL}}\",\n  \"password\": \"{{PASSWORD}}\",\n  \"otp\": \"{{OTP}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/register", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "register"] },
+            "description": "OTP gồm 8 ký tự (chữ + số), hết hạn sau 5 phút. Role mặc định: Driver."
+          }
+        },
+        {
+          "name": "1.3 ❌ Yêu cầu OTP cho email đã tồn tại → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{EMAIL}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/otp", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "otp"] }
+          }
+        },
+        {
+          "name": "1.4 ❌ Mật khẩu quá ngắn → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Test\",\n  \"email\": \"short_pw@gmail.com\",\n  \"password\": \"123\",\n  \"otp\": \"AAAAAAAA\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/register", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "register"] },
+            "description": "Mật khẩu phải 8–72 ký tự."
+          }
+        },
+        {
+          "name": "1.5 ❌ Tự đăng ký role Manager → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Test\",\n  \"email\": \"mgr_try@gmail.com\",\n  \"password\": \"Test@12345\",\n  \"otp\": \"AAAAAAAA\",\n  \"roleName\": \"Manager\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/register", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "register"] },
+            "description": "Mặc định chỉ Driver tự đăng ký (REGISTERABLE_ROLES)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Đăng nhập (JWT)",
+      "item": [
+        {
+          "name": "2.1 ✅ Đăng nhập đúng → 200 + lưu TOKEN",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const j = pm.response.json();",
+            "pm.test('có token', () => pm.expect(j.token).to.be.a('string'));",
+            "if (j.token) pm.collectionVariables.set('TOKEN', j.token);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{EMAIL}}\",\n  \"password\": \"{{PASSWORD}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] },
+            "description": "Token tự lưu vào {{TOKEN}}. Chỉ đăng nhập thất bại mới bị đếm vào giới hạn 5 lần / 15 phút."
+          }
+        },
+        {
+          "name": "2.2 ❌ Sai mật khẩu → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{EMAIL}}\",\n  \"password\": \"sai_mat_khau_abc\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "2.3 ❌ Email không tồn tại → 400 (cùng message với 2.2)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"khong_ton_tai@gmail.com\",\n  \"password\": \"Test@12345\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "2.4 ❌ NoSQL injection ở email → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": { \"$ne\": null },\n  \"password\": \"x\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] },
+            "description": "Email phải là chuỗi hợp lệ, object bị từ chối."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Xác thực Token (verifyToken)",
+      "item": [
+        {
+          "name": "3.1 ✅ /me — Token hợp lệ → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('role = Driver', () => pm.expect(pm.response.json().data.role).to.eql('Driver'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/auth/me", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "me"] }
+          }
+        },
+        {
+          "name": "3.2 ❌ /me — Không có Token → 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('401', () => pm.response.to.have.status(401));",
+            "pm.test('code NO_TOKEN', () => pm.expect(pm.response.json().code).to.eql('NO_TOKEN'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{BASE_URL}}/api/auth/me", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "me"] }
+          }
+        },
+        {
+          "name": "3.3 ❌ /me — Token giả → 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('401', () => pm.response.to.have.status(401));",
+            "pm.test('code TOKEN_INVALID', () => pm.expect(pm.response.json().code).to.eql('TOKEN_INVALID'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer token.gia.mao.abc123xyz" }],
+            "url": { "raw": "{{BASE_URL}}/api/auth/me", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "me"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Phân quyền RBAC (checkRole)",
+      "item": [
+        {
+          "name": "4.1 ❌ Driver xem tất cả container → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/containers", "host": ["{{BASE_URL}}"], "path": ["api", "containers"] }
+          }
+        },
+        {
+          "name": "4.2 ❌ Driver xem tài xế chưa gán (Admin) → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/containers/unassigned-drivers", "host": ["{{BASE_URL}}"], "path": ["api", "containers", "unassigned-drivers"] }
+          }
+        },
+        {
+          "name": "4.3 ❌ Driver xem dữ liệu mọi thiết bị → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/device-data/all", "host": ["{{BASE_URL}}"], "path": ["api", "device-data", "all"] }
+          }
+        },
+        {
+          "name": "4.4 ❌ Driver xem thiết bị không được gán → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": {
+              "raw": "{{BASE_URL}}/api/device-data/latest?deviceId=KHONG_PHAI_XE_CUA_TOI",
+              "host": ["{{BASE_URL}}"], "path": ["api", "device-data", "latest"],
+              "query": [{ "key": "deviceId", "value": "KHONG_PHAI_XE_CUA_TOI" }]
+            }
+          }
+        },
+        {
+          "name": "4.5 ❌ NoSQL injection ở deviceId → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400', () => pm.response.to.have.status(400));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": {
+              "raw": "{{BASE_URL}}/api/device-data/latest?deviceId[$ne]=x",
+              "host": ["{{BASE_URL}}"], "path": ["api", "device-data", "latest"],
+              "query": [{ "key": "deviceId[$ne]", "value": "x" }]
+            }
+          }
+        },
+        {
+          "name": "4.6 ✅ Driver xem container của mình → 200 hoặc 404",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 hoặc 404 (chưa được gán)', () => pm.expect([200, 404]).to.include(pm.response.code));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/containers/my", "host": ["{{BASE_URL}}"], "path": ["api", "containers", "my"] }
+          }
+        },
+        {
+          "name": "4.7 ✅ Admin đăng nhập → lưu ADMIN_TOKEN",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const j = pm.response.json();",
+            "if (j.token) pm.collectionVariables.set('ADMIN_TOKEN', j.token);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{ADMIN_EMAIL}}\",\n  \"password\": \"{{ADMIN_PASSWORD}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] },
+            "description": "Dùng tài khoản Admin đã seed. Điền ADMIN_EMAIL / ADMIN_PASSWORD ở biến collection."
+          }
+        },
+        {
+          "name": "4.8 ✅ Admin xem tài xế chưa gán → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/containers/unassigned-drivers", "host": ["{{BASE_URL}}"], "path": ["api", "containers", "unassigned-drivers"] }
+          }
+        },
+        {
+          "name": "4.9 ✅ Admin xem dữ liệu mọi thiết bị → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }],
+            "url": { "raw": "{{BASE_URL}}/api/device-data/all", "host": ["{{BASE_URL}}"], "path": ["api", "device-data", "all"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Tài khoản bị khóa (isActive)",
+      "item": [
+        {
+          "name": "5.1 ❌ Login tài khoản bị khóa → 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{EMAIL}}\",\n  \"password\": \"{{PASSWORD}}\"\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/auth/login", "host": ["{{BASE_URL}}"], "path": ["api", "auth", "login"] },
+            "description": "TRƯỚC: mongosh container_monitoring --eval \"db.users.updateOne({email:'test_driver@gmail.com'},{$set:{isActive:false}})\"\nSAU: đặt lại isActive: true."
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Hệ thống",
+      "item": [
+        {
+          "name": "6.1 ✅ Health check → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{BASE_URL}}/api/health", "host": ["{{BASE_URL}}"], "path": ["api", "health"] }
+          }
+        },
+        {
+          "name": "6.2 ❌ Đường dẫn không tồn tại → 404",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('404', () => pm.response.to.have.status(404));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{BASE_URL}}/api/khong-co", "host": ["{{BASE_URL}}"], "path": ["api", "khong-co"] }
+          }
+        }
+      ]
+    }
+  ]
+}

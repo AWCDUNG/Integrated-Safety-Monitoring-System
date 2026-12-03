@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment (chứa secrets) — chỉ .env.example được commit
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Build / test
+coverage/
+dist/
+
+# Uploads
+uploads/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

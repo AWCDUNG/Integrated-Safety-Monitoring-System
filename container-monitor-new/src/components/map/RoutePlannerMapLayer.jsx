@@ -1,0 +1,219 @@
+// src/components/map/RoutePlannerMapLayer.jsx
+// Lớp vẽ các tuyến đường trên Leaflet: Xanh lam chuẩn Google Maps cho Đường ngắn nhất & Xanh ngọc cho Tuyến an toàn
+import React, { useEffect } from 'react';
+import { Marker, Polyline, Popup, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import L from 'leaflet';
+import {
+  routeOriginIcon,
+  routeDestIcon,
+  sharpTurnIcon,
+} from '../../pages/dashboard/components/mapIcons';
+
+export default function RoutePlannerMapLayer({
+  origin,
+  destination,
+  routes = [],
+  selectedRoute,
+  priorityMode = 'safest',
+  pickMode,
+  fitSeq,
+  onMapPick,
+  onSelectRoute,
+  onDragOrigin,
+  onDragDestination,
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    const container = map.getContainer();
+    if (!container) return;
+    const prev = container.style.cursor;
+    container.style.cursor = pickMode ? 'crosshair' : '';
+    return () => {
+      container.style.cursor = prev;
+    };
+  }, [pickMode, map]);
+
+  useMapEvents({
+    click(e) {
+      if (pickMode && onMapPick) {
+        onMapPick(e.latlng.lat, e.latlng.lng);
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!fitSeq) return;
+    const allPts = routes.flatMap((r) => r.coords || []);
+    if (origin?.lat && origin?.lng) allPts.push([origin.lat, origin.lng]);
+    if (destination?.lat && destination?.lng) allPts.push([destination.lat, destination.lng]);
+    if (allPts.length >= 2) {
+      const bounds = L.latLngBounds(allPts);
+      map.fitBounds(bounds, {
+        paddingTopLeft: [50, 50],
+        paddingBottomRight: [380, 50],
+        maxZoom: 15,
+        duration: 0.9,
+      });
+    }
+  }, [fitSeq, routes, origin, destination, map]);
+
+  const unselectedRoutes = routes.filter((r) => r.id !== selectedRoute?.id);
+
+  // Màu tuyến đang chọn: Chế độ "Ngắn nhất" tô xanh Google Maps (#1a73e8); Chế độ "An toàn" tô màu cấp độ an toàn
+  const activeStrokeColor =
+    priorityMode === 'shortest'
+      ? '#1a73e8'
+      : selectedRoute?.color || '#10b981';
+
+  return (
+    <>
+      {/* 1. Các tuyến phương án còn lại (màu xám xanh kiểu Google Maps, nhấp vào đường để chuyển tuyến) */}
+      {unselectedRoutes.map((r) => (
+        <React.Fragment key={r.id}>
+          <Polyline
+            positions={r.coords}
+            pathOptions={{
+              color: '#475569',
+              weight: 7,
+              opacity: 0.35,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }}
+          />
+          <Polyline
+            positions={r.coords}
+            pathOptions={{
+              color: '#94a3b8',
+              weight: 4.5,
+              opacity: 0.9,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }}
+            eventHandlers={{
+              click: (e) => {
+                L.DomEvent.stopPropagation(e);
+                onSelectRoute?.(r.id);
+              },
+            }}
+          >
+            <Tooltip sticky>
+              <div className="text-xs font-sans">
+                <strong>
+                  {r.isShortest ? '⚡ Đường ngắn nhất' : r.isSafest ? '🛡 Ít nguy hiểm nhất' : 'Tuyến thay thế'}
+                </strong>{' '}
+                · {r.distanceKm} km (~{r.durationMin} phút) · An toàn <strong>{r.safetyScore}/100</strong> — Nhấp để chọn
+              </div>
+            </Tooltip>
+          </Polyline>
+        </React.Fragment>
+      ))}
+
+      {/* 2. Tuyến đang được chọn (viền đậm + hào quang rõ nét như Google Maps) */}
+      {selectedRoute && selectedRoute.coords?.length > 1 && (
+        <>
+          <Polyline
+            positions={selectedRoute.coords}
+            pathOptions={{
+              color: activeStrokeColor,
+              weight: 12,
+              opacity: 0.22,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }}
+          />
+          <Polyline
+            positions={selectedRoute.coords}
+            pathOptions={{
+              color: activeStrokeColor,
+              weight: 5.5,
+              opacity: 0.98,
+              dashArray: selectedRoute.fallback ? '10 8' : undefined,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }}
+          >
+            <Tooltip sticky>
+              <div className="text-xs font-sans">
+                <strong>
+                  {selectedRoute.isShortest && selectedRoute.isSafest
+                    ? '★ Tối ưu kép: Ngắn nhất & An toàn nhất'
+                    : priorityMode === 'shortest' && selectedRoute.isShortest
+                    ? '⚡ Đường ngắn nhất (Chuẩn bản đồ)'
+                    : selectedRoute.isSafest
+                    ? '🛡 Lộ trình ít nguy hiểm nhất'
+                    : 'Phương án đang chọn'}
+                </strong>{' '}
+                · {selectedRoute.distanceKm} km (~{selectedRoute.durationMin} phút) · An toàn{' '}
+                <strong>{selectedRoute.safetyScore}/100</strong>
+              </div>
+            </Tooltip>
+          </Polyline>
+        </>
+      )}
+
+      {/* 3. Các điểm lưu ý cua gấp / vòng xuyến dọc theo tuyến đang chọn */}
+      {selectedRoute?.cautionPoints?.map((pt, idx) => (
+        <Marker key={`caution-${idx}`} position={[pt.lat, pt.lng]} icon={sharpTurnIcon}>
+          <Popup className="premium-popup">
+            <div className="text-xs font-sans min-w-[180px]">
+              <div className="font-bold text-amber-600 mb-0.5">⚠ Điểm lưu ý: {pt.type}</div>
+              <div className="text-slate-700">{pt.detail}</div>
+              <div className="text-[10px] text-slate-400 mt-1">Giảm tốc độ để tránh lực nghiêng thùng hàng</div>
+            </div>
+          </Popup>
+        </Marker>
+      ))}
+
+      {/* 4. Ghim Điểm xuất phát (A) */}
+      {origin && typeof origin.lat === 'number' && typeof origin.lng === 'number' && (
+        <Marker
+          position={[origin.lat, origin.lng]}
+          icon={routeOriginIcon}
+          draggable={true}
+          eventHandlers={{
+            dragend: (e) => {
+              const p = e.target.getLatLng();
+              onDragOrigin?.(p.lat, p.lng);
+            },
+          }}
+        >
+          <Popup className="premium-popup">
+            <div className="text-xs font-sans min-w-[200px]">
+              <div className="font-bold text-emerald-700">Điểm xuất phát (A)</div>
+              <div className="text-slate-700 mt-0.5">{origin.address}</div>
+              <div className="font-mono text-[10px] text-slate-400 mt-1">
+                {origin.lat.toFixed(5)}, {origin.lng.toFixed(5)} · Kéo ghim để dời vị trí
+              </div>
+            </div>
+          </Popup>
+        </Marker>
+      )}
+
+      {/* 5. Ghim Điểm cuối (B) */}
+      {destination && typeof destination.lat === 'number' && typeof destination.lng === 'number' && (
+        <Marker
+          position={[destination.lat, destination.lng]}
+          icon={routeDestIcon}
+          draggable={true}
+          eventHandlers={{
+            dragend: (e) => {
+              const p = e.target.getLatLng();
+              onDragDestination?.(p.lat, p.lng);
+            },
+          }}
+        >
+          <Popup className="premium-popup">
+            <div className="text-xs font-sans min-w-[200px]">
+              <div className="font-bold text-rose-600">Điểm đích (B)</div>
+              <div className="text-slate-700 mt-0.5">{destination.address}</div>
+              <div className="font-mono text-[10px] text-slate-400 mt-1">
+                {destination.lat.toFixed(5)}, {destination.lng.toFixed(5)} · Kéo ghim để dời vị trí
+              </div>
+            </div>
+          </Popup>
+        </Marker>
+      )}
+    </>
+  );
+}

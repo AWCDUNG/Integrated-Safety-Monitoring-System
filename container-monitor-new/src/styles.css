@@ -1,0 +1,289 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design system — Tailwind v4 theme configuration.
+ *
+ * All components now use explicit Tailwind classes (slate-*, blue-*, etc.)
+ * for maximum clarity and zero ambiguity.
+ *
+ * This @theme block only defines:
+ *   - Fonts (Manrope, Space Mono)
+ *   - A few semantic tokens used by base layer styles
+ */
+
+@theme inline {
+  --font-sans: "Manrope", sans-serif;
+  --font-mono: "Space Mono", monospace;
+
+  /* Kept for base layer body styles & toast/scrollbar utilities */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+}
+
+/* ☀️ LIGHT THEME (default) */
+:root {
+  --background: #f8fafc;          /* slate-50 */
+  --foreground: #0f172a;          /* slate-900 */
+  --border: #e2e8f0;              /* slate-200 */
+  --surface: #ffffff;             /* white */
+  --elevated: #f1f5f9;            /* slate-100 */
+  --ring: #2563eb;                /* blue-600 */
+  --primary: #2563eb;             /* blue-600 */
+}
+
+/* 🌙 DARK THEME */
+.dark {
+  --background: #0f172a;          /* slate-900 */
+  --foreground: #e2e8f0;          /* slate-200 */
+  --border: #334155;              /* slate-700 */
+  --surface: #1e293b;             /* slate-800 */
+  --elevated: #334155;            /* slate-700 */
+  --ring: #3b82f6;                /* blue-500 */
+  --primary: #3b82f6;             /* blue-500 */
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    min-width: 320px;
+    transition: background-color 0.2s ease, color 0.2s ease;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button, a, input, select, textarea { outline-color: var(--color-ring); }
+  ::selection { background: color-mix(in oklab, var(--primary) 35%, transparent); }
+}
+
+/* Toast (react-hot-toast) */
+.toast-surface {
+  background: var(--surface) !important;
+  color: var(--foreground) !important;
+  border: 1px solid var(--border) !important;
+}
+
+/* Leaflet map overrides */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: var(--elevated);
+}
+.leaflet-control-attribution { font-size: 9px; }
+
+/* Custom scrollbars */
+.scrollbar-thin::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8; /* slate-400 */
+}
+
+/* ═══════════════════════════════════════════════════════
+ * PREMIUM MAP STYLES
+ * ═══════════════════════════════════════════════════════ */
+
+/* Clean marker containers */
+.truck-marker-svg,
+.user-location-svg { background: none !important; border: none !important; }
+
+/* Leaflet popup — premium override */
+.leaflet-popup-content-wrapper {
+  border-radius: 14px !important;
+  padding: 0 !important;
+  box-shadow: 0 8px 30px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.06) !important;
+  border: 1px solid #e2e8f0 !important;
+  overflow: hidden;
+}
+.leaflet-popup-content { margin: 12px 14px !important; }
+.leaflet-popup-tip { border-top-color: #fff !important; box-shadow: none !important; }
+.leaflet-popup-close-button {
+  top: 8px !important; right: 10px !important; font-size: 18px !important;
+  color: #94a3b8 !important; width: 22px !important; height: 22px !important;
+}
+.leaflet-popup-close-button:hover { color: #334155 !important; }
+
+/* Layer control — modern style */
+.leaflet-control-layers {
+  border-radius: 10px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.08) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+  padding: 6px 8px !important;
+}
+.leaflet-control-layers-toggle {
+  width: 32px !important; height: 32px !important;
+  background-size: 18px !important;
+}
+.leaflet-control-layers-expanded {
+  padding: 8px 12px !important;
+}
+
+/* Zoom control */
+.leaflet-control-zoom a {
+  width: 30px !important; height: 30px !important;
+  line-height: 30px !important; font-size: 16px !important;
+  border-radius: 8px !important; border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.06) !important;
+}
+.leaflet-control-zoom { border-radius: 10px !important; overflow: hidden; border: none !important; }
+
+/* Animate-in for map overlays */
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.animate-in { animation: slideInRight 0.3s ease-out; }
+
+/* ═══════════════════════════════════════════════════════
+ * DARK MODE GLOBAL MAPPING (.dark class trên <html>)
+ * Bảo toàn màu chữ/nền của Sidebar (aside) và nút bấm primary/danger
+ * ═══════════════════════════════════════════════════════ */
+.dark body {
+  background-color: #0b1120;
+  color: #e2e8f0;
+}
+
+.dark main .bg-white,
+.dark header,
+.dark [role="dialog"] .bg-white,
+.dark .bg-white\/95,
+.dark .bg-white\/90,
+.dark .bg-white\/80,
+.dark .bg-white\/60 {
+  background-color: #1e293b !important;
+}
+
+.dark main .bg-slate-50,
+.dark main .bg-slate-50\/90,
+.dark main .bg-slate-50\/70,
+.dark main .bg-slate-50\/60,
+.dark main .bg-slate-50\/50,
+.dark main .bg-gray-50,
+.dark .bg-slate-50 {
+  background-color: #0f172a !important;
+}
+
+.dark main .bg-slate-100,
+.dark main .bg-gray-100 {
+  background-color: #334155 !important;
+}
+
+.dark main .text-slate-900,
+.dark main .text-gray-900,
+.dark header .text-slate-900 {
+  color: #f8fafc !important;
+}
+
+.dark main .text-slate-800,
+.dark header .text-slate-800,
+.dark main .text-slate-700,
+.dark main .text-gray-800,
+.dark main .text-gray-700 {
+  color: #e2e8f0 !important;
+}
+
+.dark main .text-slate-600,
+.dark main .text-slate-500,
+.dark main .text-gray-600,
+.dark main .text-gray-500 {
+  color: #94a3b8 !important;
+}
+
+.dark main .border-slate-200,
+.dark main .border-slate-100,
+.dark main .border-gray-200,
+.dark main .border-gray-100,
+.dark header {
+  border-color: #334155 !important;
+}
+
+.dark main .bg-emerald-50,
+.dark main .bg-emerald-50\/50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+.dark main .bg-amber-50,
+.dark main .bg-amber-50\/50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+.dark main .bg-rose-50,
+.dark main .bg-rose-50\/50,
+.dark main .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+.dark main .bg-blue-50,
+.dark main .bg-blue-50\/50,
+.dark main .bg-blue-50\/60,
+.dark main .bg-indigo-50,
+.dark main .bg-purple-50 {
+  background-color: rgba(59, 130, 246, 0.15) !important;
+}
+
+.dark main svg line[stroke="#e5e7eb"],
+.dark main svg line[stroke="#e2e8f0"] {
+  stroke: #334155 !important;
+}
+
+.dark main input,
+.dark main select,
+.dark main textarea {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.dark main .hover\:bg-slate-50:hover,
+.dark main .hover\:bg-slate-100:hover,
+.dark main .hover\:bg-gray-50:hover {
+  background-color: #334155 !important;
+}
+
+.dark .leaflet-popup-content-wrapper {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+.dark .leaflet-popup-tip { border-top-color: #1e293b !important; }
+
+/* ═══════════════════════════════════════════════════════
+ * PRINT / EXPORT PDF (@media print)
+ * ═══════════════════════════════════════════════════════ */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}

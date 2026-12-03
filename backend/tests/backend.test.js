@@ -1,0 +1,313 @@
+// File: tests/backend.test.js
+// Bộ kiểm thử tự động Backend (Node 20+ built-in node:test) — chạy độc lập không cần DB/Redis thật
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+process.env.JWT_SECRET = 'unit_test_jwt_secret_at_least_32_characters_long_2026';
+process.env.DEVICE_API_KEY = 'unit_test_esp32_api_key_secret';
+
+const validate = require('../src/utils/validate');
+const { generateToken, verifyJwt } = require('../src/utils/jwt');
+const { verifyApiKey } = require('../src/middlewares/apiKey');
+const User = require('../src/models/user');
+const Role = require('../src/models/role');
+const DeviceData = require('../src/models/deviceData');
+const Container = require('../src/models/container');
+const Alert = require('../src/models/alert');
+const authMiddleware = require('../src/middlewares/auth');
+const deviceDataCtrl = require('../src/controllers/deviceDataCtrl');
+const uploadCtrl = require('../src/controllers/uploadCtrl');
+
+function createMockRes() {
+  return {
+    statusCode: 200,
+    body: null,
+    headers: {},
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+    setHeader(k, v) {
+      this.headers[k] = v;
+    },
+  };
+}
+
+function collectJsFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectJsFiles(full));
+    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+
+describe('1. Kiểm tra cú pháp toàn bộ mã nguồn Backend (src/)', () => {
+  it('Tất cả file .js trong src/ đều hợp lệ cú pháp Node.js', () => {
+    const srcDir = path.resolve(__dirname, '../src');
+    const files = collectJsFiles(srcDir);
+    assert.ok(files.length >= 30, `Kỳ vọng >= 30 module, thực tế: ${files.length}`);
+    for (const file of files) {
+      const code = fs.readFileSync(file, 'utf8');
+      assert.doesNotThrow(() => new vm.Script(code, { filename: file }));
+    }
+  });
+});
+
+describe('2. Tiện ích kiểm tra dữ liệu & chống XSS URL (validate.js)', () => {
+  it('Nhận diện đúng MongoDB ObjectId và Email chuẩn hóa', () => {
+    assert.equal(validate.isObjectId('507f1f77bcf86cd799439011'), true);
+    assert.equal(validate.isObjectId('invalid-id'), false);
+    assert.equal(validate.normEmail('  Admin@Example.COM '), 'admin@example.com');
+    assert.equal(validate.isEmail(validate.normEmail('  Admin@Example.COM ')), true);
+    assert.equal(validate.toInt('999', 10, 1, 100), 100);
+  });
+
+  it('Chỉ cho phép https:// hoặc /api/uploads/ và chặn javascript:/data:', () => {
+    assert.equal(validate.isSafeUrl('https://cdn.example.com/report.pdf'), true);
+    assert.equal(validate.isSafeUrl('/api/uploads/550e8400-e29b-41d4-a716-446655440000.png'), true);
+    assert.equal(validate.isSafeUrl('javascript:alert(1)'), false);
+    assert.equal(validate.isSafeUrl('data:text/html,<script>alert(1)</script>'), false);
+    assert.equal(validate.isSafeUrl('http://insecure.example.com/a.png'), false);
+  });
+});
+
+describe('3. Xác thực JWT HS256 (jwt.js)', () => {
+  it('Ký, giải mã đúng payload và từ chối token bị giả mạo chữ ký', () => {
+    const uid = '507f1f77bcf86cd799439011';
+    const rid = '507f1f77bcf86cd799439022';
+    const token = generateToken(uid, rid);
+    const decoded = verifyJwt(token);
+    assert.equal(decoded.id, uid);
+    assert.equal(decoded.role, rid);
+
+    const tampered = token.slice(0, -4) + 'XXXX';
+    assert.throws(() => verifyJwt(tampered));
+  });
+
+  it('Từ chối ký JWT nếu JWT_SECRET ngắn hơn 32 ký tự', () => {
+    const saved = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'too_short_secret';
+    try {
+      assert.throws(() => generateToken('1', '2'), /tối thiểu 32 ký tự/);
+    } finally {
+      process.env.JWT_SECRET = saved;
+    }
+  });
+});
+
+describe('4. Xác thực phần cứng ESP32 X-API-Key (apiKey.js)', () => {
+  it('Chặn 401 khi thiếu header, 403 khi sai key và cho qua khi khớp constant-time', () => {
+    const res1 = createMockRes();
+    let called = false;
+    verifyApiKey({ headers: {} }, res1, () => { called = true; });
+    assert.equal(res1.statusCode, 401);
+    assert.equal(called, false);
+
+    const res2 = createMockRes();
+    verifyApiKey({ headers: { 'x-api-key': 'wrong_key' } }, res2, () => { called = true; });
+    assert.equal(res2.statusCode, 403);
+    assert.equal(called, false);
+
+    const res3 = createMockRes();
+    verifyApiKey({ headers: { 'x-api-key': process.env.DEVICE_API_KEY } }, res3, () => { called = true; });
+    assert.equal(called, true);
+  });
+
+  it('Fail-closed trả 500 trên production nếu quên cấu hình DEVICE_API_KEY', () => {
+    const savedKey = process.env.DEVICE_API_KEY;
+    const savedEnv = process.env.NODE_ENV;
+    delete process.env.DEVICE_API_KEY;
+    process.env.NODE_ENV = 'production';
+    try {
+      const res = createMockRes();
+      verifyApiKey({ headers: { 'x-api-key': 'any' } }, res, () => {});
+      assert.equal(res.statusCode, 500);
+    } finally {
+      process.env.DEVICE_API_KEY = savedKey;
+      process.env.NODE_ENV = savedEnv;
+    }
+  });
+});
+
+describe('5. Middleware Auth & Phân quyền RBAC (auth.js)', () => {
+  const origUserFind = User.findById;
+  const origRoleFind = Role.findById;
+
+  after(() => {
+    User.findById = origUserFind;
+    Role.findById = origRoleFind;
+  });
+
+  it('Chặn 403 ACCOUNT_DISABLED ngay lập tức khi tài khoản bị khóa', async () => {
+    const uid = '507f1f77bcf86cd799439099';
+    const rid = '507f1f77bcf86cd799439088';
+    User.findById = () => ({
+      select: () => ({
+        lean: async () => ({ _id: uid, isActive: false, role: rid }),
+      }),
+    });
+
+    const token = generateToken(uid, rid);
+    const req = { headers: { authorization: `Bearer ${token}` } };
+    const res = createMockRes();
+    let passed = false;
+
+    await authMiddleware.verifyToken(req, res, () => { passed = true; });
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body?.code, 'ACCOUNT_DISABLED');
+    assert.equal(passed, false);
+  });
+
+  it('checkRole chặn Driver truy cập API quản trị và cho phép Admin', async () => {
+    const driverRoleId = '507f1f77bcf86cd799439071';
+    const adminRoleId = '507f1f77bcf86cd799439072';
+
+    Role.findById = (id) => ({
+      select: () => ({
+        lean: async () => ({ name: id === adminRoleId ? 'Admin' : 'Driver' }),
+      }),
+    });
+
+    const guard = authMiddleware.checkRole(['Admin', 'Manager']);
+
+    const resDriver = createMockRes();
+    let driverAllowed = false;
+    await guard({ user: { id: 'u1', role: driverRoleId } }, resDriver, () => { driverAllowed = true; });
+    assert.equal(resDriver.statusCode, 403);
+    assert.equal(driverAllowed, false);
+
+    const reqAdmin = { user: { id: 'u2', role: adminRoleId } };
+    const resAdmin = createMockRes();
+    let adminAllowed = false;
+    await guard(reqAdmin, resAdmin, () => { adminAllowed = true; });
+    assert.equal(adminAllowed, true);
+    assert.equal(reqAdmin.user.roleName, 'Admin');
+  });
+});
+
+describe('6. Chuẩn hóa dữ liệu cảm biến ESP32 & giữ nguyên null khi DHT11 lỗi (deviceDataCtrl.js)', () => {
+  const origCreate = DeviceData.create;
+  const origContainerFind = Container.find;
+  const origContainerFindOne = Container.findOne;
+  const origAlertInsertMany = Alert.insertMany;
+  let createdDocs = [];
+
+  before(() => {
+    Container.find = () => ({
+      select: () => ({
+        lean: async () => [{ deviceId: 'ESP32_UNIT_01' }],
+      }),
+    });
+    Container.findOne = () => ({
+      select: () => ({
+        lean: async () => ({ _id: '507f1f77bcf86cd799439055', code: 'CONT-01' }),
+      }),
+    });
+    Alert.insertMany = async () => [];
+    DeviceData.create = async (payload) => {
+      const doc = {
+        ...payload,
+        timestamp: new Date(),
+        toObject() {
+          return { ...this };
+        },
+      };
+      createdDocs.push(doc);
+      return doc;
+    };
+  });
+
+  after(() => {
+    DeviceData.create = origCreate;
+    Container.find = origContainerFind;
+    Container.findOne = origContainerFindOne;
+    Alert.insertMany = origAlertInsertMany;
+  });
+
+  it('Bảo toàn temperatureIndoor = null (không ép thành 0°C) và ánh xạ đúng chuỗi cảnh báo từ Firmware', async () => {
+    createdDocs = [];
+    const req = {
+      body: {
+        deviceId: 'ESP32_UNIT_01',
+        temperatureIndoor: null,
+        humidity: null,
+        lpgGas: '450.5',
+        mq2_alert: 'NGUY HIEM!',
+        mq7_danger: 'SO TAN NGAY!',
+        fireRisk: 'PHAT HIEN LUA',
+        motionStatus: 'VA DAP!',
+        flameDetected: true,
+      },
+      app: { get: () => null },
+    };
+    const res = createMockRes();
+
+    await deviceDataCtrl.postDeviceData(req, res);
+    assert.equal(res.statusCode, 201);
+    assert.equal(createdDocs.length, 1);
+
+    const saved = createdDocs[0];
+    assert.equal(saved.temperatureIndoor, null);
+    assert.equal(saved.humidity, null);
+    assert.equal(saved.lpgGas, 450.5);
+    assert.equal(saved.mq2_alert, 'NGUY_HIEM');
+    assert.equal(saved.mq7_danger, 'NGUY_HIEM');
+    assert.equal(saved.fireRisk, 'CAO');
+    assert.equal(saved.motionStatus, 'VA_DAP');
+    assert.equal(saved.flameDetected, true);
+  });
+});
+
+describe('7. Kiểm tra Magic Bytes tải tệp đính kèm Chat (uploadCtrl.js)', () => {
+  const uploadedFiles = [];
+
+  after(() => {
+    const uploadDir = path.resolve(__dirname, '../uploads');
+    for (const f of uploadedFiles) {
+      try {
+        fs.unlinkSync(path.join(uploadDir, f));
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it('Từ chối mã độc HTML/Script giả danh file .txt và từ chối path traversal', async () => {
+    const spoofReq = {
+      body: Buffer.from('<script>alert("xss")</script>', 'utf8'),
+      get: (h) => (h === 'x-file-name' ? 'notes.txt' : undefined),
+    };
+    const spoofRes = createMockRes();
+    await uploadCtrl.uploadFile(spoofReq, spoofRes);
+    assert.equal(spoofRes.statusCode, 400);
+
+    const travRes = createMockRes();
+    uploadCtrl.serveFile({ params: { filename: '../.env' } }, travRes);
+    assert.equal(travRes.statusCode, 400);
+  });
+
+  it('Chấp nhận file PNG hợp lệ có chữ ký Magic Bytes chuẩn', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const okReq = {
+      body: pngHeader,
+      get: (h) => (h === 'x-file-name' ? 'sensor-photo.png' : undefined),
+    };
+    const okRes = createMockRes();
+    await uploadCtrl.uploadFile(okReq, okRes);
+    assert.equal(okRes.statusCode, 201);
+    assert.equal(okRes.body?.data?.mimeType, 'image/png');
+    assert.match(okRes.body?.data?.url || '', /^\/api\/uploads\/[a-f0-9-]{36}\.png$/i);
+
+    const stored = path.basename(okRes.body.data.url);
+    uploadedFiles.push(stored);
+  });
+});

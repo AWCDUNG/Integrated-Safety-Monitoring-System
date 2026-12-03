@@ -1,0 +1,23 @@
+node_modules
+npm-debug.log*
+*.log
+
+# Secrets — không bao giờ đưa vào Docker image
+.env
+.env.*
+!.env.example
+
+# Dữ liệu runtime & tệp tải lên
+uploads
+coverage
+tests
+
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+Dockerfile
+.dockerignore
+README.md
+*.postman_collection.json
