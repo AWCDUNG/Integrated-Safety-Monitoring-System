@@ -19,6 +19,8 @@ secrets.h
 *.pem
 *.key
 *.crt
+certs/
+fallback-certs/
 
 # Build & Runtime Artifacts
 dist/

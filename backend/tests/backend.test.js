@@ -20,6 +20,7 @@ const Alert = require('../src/models/alert');
 const authMiddleware = require('../src/middlewares/auth');
 const deviceDataCtrl = require('../src/controllers/deviceDataCtrl');
 const uploadCtrl = require('../src/controllers/uploadCtrl');
+const { sendEmailOTP } = require('../src/services/email');
 
 function createMockRes() {
   return {
@@ -309,5 +310,47 @@ describe('7. Kiểm tra Magic Bytes tải tệp đính kèm Chat (uploadCtrl.js)
 
     const stored = path.basename(okRes.body.data.url);
     uploadedFiles.push(stored);
+  });
+});
+
+describe('8. Tương thích dịch vụ gửi OTP Email với Nodemailer v10 (email.js)', () => {
+  it('Trả về false an toàn không văng lỗi khi thiếu cấu hình EMAIL_USER/EMAIL_PASS', async () => {
+    const savedUser = process.env.EMAIL_USER;
+    const savedPass = process.env.EMAIL_PASS;
+    delete process.env.EMAIL_USER;
+    delete process.env.EMAIL_PASS;
+    try {
+      const ok = await sendEmailOTP('driver@example.com', '12345678', 'register');
+      assert.equal(ok, false);
+    } finally {
+      if (savedUser !== undefined) process.env.EMAIL_USER = savedUser;
+      if (savedPass !== undefined) process.env.EMAIL_PASS = savedPass;
+    }
+  });
+});
+
+describe('9. Kiểm tra toàn bộ Mongoose Schemas không bị trùng lặp Index (models/)', () => {
+  it('Nạp tất cả models và biên dịch index mà không phát sinh cảnh báo Duplicate schema index', () => {
+    const warnings = [];
+    const onWarning = (w) => {
+      if (String(w?.message || w).includes('Duplicate schema index')) {
+        warnings.push(String(w?.message || w));
+      }
+    };
+    process.on('warning', onWarning);
+    try {
+      const modelsDir = path.resolve(__dirname, '../src/models');
+      for (const f of fs.readdirSync(modelsDir)) {
+        if (f.endsWith('.js')) {
+          const model = require(path.join(modelsDir, f));
+          if (model?.schema) {
+            model.schema.indexes();
+          }
+        }
+      }
+      assert.deepEqual(warnings, []);
+    } finally {
+      process.off('warning', onWarning);
+    }
   });
 });

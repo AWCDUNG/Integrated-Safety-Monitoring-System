@@ -11,13 +11,18 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  # ===== 1. Frontend (Multi-stage React Build + NGINX Reverse Proxy) =====
+  # ===== 1. Frontend (Multi-stage React Build + NGINX HTTP/HTTPS Reverse Proxy) =====
   frontend:
     build:
       context: ./container-monitor-new
       dockerfile: Dockerfile
     ports:
       - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - tls-certs:/etc/nginx/certs
+      # Khi lên VPS có chứng chỉ thật (Let's Encrypt / Cloudflare), đổi dòng trên thành:
+      # - ./certs:/etc/nginx/certs:ro
     depends_on:
       backend:
         condition: service_healthy
@@ -133,3 +138,4 @@ volumes:
   redis-data:
   uploads-data:
   mongo-data:
+  tls-certs:

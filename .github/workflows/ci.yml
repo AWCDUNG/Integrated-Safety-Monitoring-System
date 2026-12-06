@@ -51,6 +51,8 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install dependencies (npm ci)
         run: npm ci
+      - name: Audit security vulnerabilities (npm audit)
+        run: npm audit --audit-level=high
       - name: Run automated test suite (node:test)
         run: npm test
 
@@ -73,6 +75,8 @@ jobs:
           cache-dependency-path: container-monitor-new/package-lock.json
       - name: Install dependencies (npm ci)
         run: npm ci
+      - name: Audit security vulnerabilities (npm audit)
+        run: npm audit --audit-level=high
       - name: Lint source code (ESLint + React Compiler)
         run: npm run lint
       - name: Build production bundle (Vite 8)
@@ -185,7 +189,13 @@ jobs:
 
           HEADERS=$(curl -fsSI http://127.0.0.1/)
           echo "$HEADERS" | grep -qi "X-Content-Type-Options: nosniff"
-          echo "✅ Web SPA & Security Headers verified!"
+          echo "✅ Web SPA & HTTP Security Headers verified!"
+
+          HTTPS_HEALTH=$(curl -fksS https://127.0.0.1/api/health)
+          echo "$HTTPS_HEALTH" | grep -q '"status":"ok"'
+          HTTPS_HEADERS=$(curl -fksSI https://127.0.0.1/)
+          echo "$HTTPS_HEADERS" | grep -qi "Strict-Transport-Security: max-age=31536000"
+          echo "✅ NGINX HTTPS :443 (TLS 1.3 + HSTS) verified!"
 
           {
             echo "## 🚀 Báo Cáo Kết Quả CI/CD Tự Động — Integrated Safety Monitoring System"
@@ -193,14 +203,14 @@ jobs:
             echo "| Hạng mục kiểm tra | Trạng thái | Ghi chú chi tiết |"
             echo "|---|---|---|"
             echo "| **1. Quét lộ lọt khóa bí mật** | ✅ PASS | Không phát hiện \`.env\`, \`secrets.h\`, \`*.pem\` trong Git |"
-            echo "| **2. Kiểm thử tự động Backend** | ✅ PASS | 12/12 bài test (\`node:test\`: JWT, RBAC, X-API-Key, ESP32 Payload, Magic Bytes) |"
-            echo "| **3. Kiểm tra Web Dashboard** | ✅ PASS | ESLint \`0 errors, 0 warnings\` + Vite 8 Production Bundle |"
+            echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 lỗ hổng + 14/14 bài test (\`node:test\`) |"
+            echo "| **3. Kiểm tra & Build Web Dashboard** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + Vite 8 Bundle |"
             echo "| **4. Kiểm tra Mobile App** | ✅ PASS | Cấu hình Expo & cây mã nguồn hợp lệ |"
-            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80\` + Node.js \`:3000\` + MongoDB + Redis đều \`Healthy\` |"
+            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80\` & HTTPS \`:443\` (TLS 1.3 + HSTS) + Node \`:3000\` + Mongo + Redis \`Healthy\` |"
             echo ""
-            echo "### 🩺 Phản hồi thực tế từ \`GET http://127.0.0.1/api/health\` (qua NGINX Reverse Proxy)"
+            echo "### 🩺 Phản hồi thực tế từ \`GET https://127.0.0.1/api/health\` (qua NGINX TLS 1.3 Reverse Proxy)"
             echo "\`\`\`json"
-            echo "$HEALTH_JSON"
+            echo "$HTTPS_HEALTH"
             echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

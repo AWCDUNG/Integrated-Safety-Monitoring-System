@@ -1,0 +1,217 @@
+name: CD — Publish GHCR & Auto-Deploy VPS
+
+on:
+  # Tự động kích hoạt NGAY SAU KHI quy trình kiểm thử CI (ci.yml) vượt qua 100% trên nhánh main
+  workflow_run:
+    workflows: ["CI/CD Quality, Docker & Smoke Test"]
+    types: [completed]
+    branches: [main]
+  # Hỗ trợ phát hành theo thẻ phiên bản (ví dụ: git tag v1.0.0 && git push --tags)
+  push:
+    tags:
+      - "v*.*.*"
+  # Cho phép bấm nút "Run workflow" thủ công ngay trên giao diện GitHub Actions
+  workflow_dispatch:
+
+concurrency:
+  group: production-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # STAGE 1: Đóng gói & Đẩy Docker Images lên GitHub Container Registry (ghcr.io)
+  # ─────────────────────────────────────────────────────────────────────────────
+  publish-ghcr:
+    name: 1. Build & Push Images to GHCR
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    outputs:
+      owner: ${{ steps.meta.outputs.owner }}
+      sha_tag: ${{ steps.meta.outputs.sha_tag }}
+      backend_image: ${{ steps.meta.outputs.backend_image }}
+      frontend_image: ${{ steps.meta.outputs.frontend_image }}
+
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Compute lowercase GHCR image tags
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          FULL_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          SHORT_SHA="${FULL_SHA:0:7}"
+
+          echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "backend_image=ghcr.io/${REPO_LOWER}-backend" >> "$GITHUB_OUTPUT"
+          echo "frontend_image=ghcr.io/${REPO_LOWER}-frontend" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx (Layer Caching)
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (ghcr.io)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push Backend Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ${{ steps.meta.outputs.backend_image }}:latest
+            ${{ steps.meta.outputs.backend_image }}:${{ steps.meta.outputs.sha_tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build & Push Frontend + NGINX TLS Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./container-monitor-new
+          file: ./container-monitor-new/Dockerfile
+          push: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ${{ steps.meta.outputs.frontend_image }}:latest
+            ${{ steps.meta.outputs.frontend_image }}:${{ steps.meta.outputs.sha_tag }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      - name: Write GHCR Package Summary
+        run: |
+          {
+            echo "## 📦 Đã xuất bản Docker Images lên GitHub Container Registry (GHCR)"
+            echo ""
+            echo "| Dịch vụ | Địa chỉ Image (Tag cố định theo Commit) | Tag mới nhất |"
+            echo "|---|---|---|"
+            echo "| **Backend API & Socket.IO** | \`${{ steps.meta.outputs.backend_image }}:${{ steps.meta.outputs.sha_tag }}\` | \`:latest\` |"
+            echo "| **Frontend Web + NGINX TLS 1.3** | \`${{ steps.meta.outputs.frontend_image }}:${{ steps.meta.outputs.sha_tag }}\` | \`:latest\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # STAGE 2: Tự động SSH vào VPS kéo Image mới & Cập nhật không gián đoạn
+  # ─────────────────────────────────────────────────────────────────────────────
+  deploy-vps:
+    name: 2. Auto-Deploy to Production VPS
+    needs: publish-ghcr
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USERNAME: ${{ secrets.VPS_USERNAME }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_PORT: ${{ secrets.VPS_PORT }}
+      VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout production compose manifest
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Check VPS SSH Secrets readiness
+        id: check_vps
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_USERNAME" ] && [ -n "$VPS_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Chế độ chờ thông minh: Khi bạn chưa thuê VPS, pipeline vẫn báo XANH (Success)
+      - name: Standby Mode (When VPS Secrets are not configured yet)
+        if: steps.check_vps.outputs.ready != 'true'
+        run: |
+          echo "ℹ️ Chưa cấu hình VPS_HOST / VPS_USERNAME / VPS_SSH_KEY — bỏ qua bước SSH và giữ trạng thái Sẵn sàng."
+          {
+            echo ""
+            echo "### 🛰️ Trạng thái Triển khai VPS: Chế độ chờ (Chưa gắn thông tin VPS)"
+            echo "Image mới nhất đã nằm sẵn trên kho **GHCR**. Ngay khi bạn thuê máy chủ Ubuntu VPS, chỉ cần vào **Settings → Secrets and variables → Actions** thêm 3 khóa bí mật sau để kích hoạt tự động cập nhật:"
+            echo "- \`VPS_HOST\`: Địa chỉ IP công khai của VPS"
+            echo "- \`VPS_USERNAME\`: Tài khoản SSH (ví dụ \`ubuntu\` hoặc \`root\`)"
+            echo "- \`VPS_SSH_KEY\`: Khóa riêng tư SSH (\`id_ed25519\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Khi đã điền đủ 3 khóa bí mật trên GitHub, các bước dưới đây sẽ tự động chạy:
+      - name: Configure OpenSSH key & known_hosts
+        if: steps.check_vps.outputs.ready == 'true'
+        run: |
+          PORT="${VPS_PORT:-22}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync docker-compose.prod.yml & Rolling Update on VPS
+        if: steps.check_vps.outputs.ready == 'true'
+        run: |
+          PORT="${VPS_PORT:-22}"
+          TARGET_DIR="${VPS_DEPLOY_PATH:-/opt/container-monitor}"
+          OWNER="${{ needs.publish-ghcr.outputs.owner }}"
+          SHA_TAG="${{ needs.publish-ghcr.outputs.sha_tag }}"
+
+          ssh -i ~/.ssh/deploy_key -p "$PORT" "${VPS_USERNAME}@${VPS_HOST}" \
+            "mkdir -p '${TARGET_DIR}/backend' '${TARGET_DIR}/certs'"
+
+          scp -i ~/.ssh/deploy_key -P "$PORT" docker-compose.prod.yml \
+            "${VPS_USERNAME}@${VPS_HOST}:${TARGET_DIR}/docker-compose.prod.yml"
+
+          ssh -i ~/.ssh/deploy_key -p "$PORT" "${VPS_USERNAME}@${VPS_HOST}" bash -s << EOF
+            set -e
+            export GHCR_OWNER='${OWNER}'
+            export IMAGE_TAG='${SHA_TAG}'
+            cd '${TARGET_DIR}'
+
+            if [ ! -f backend/.env ]; then
+              echo "❌ Thiếu tệp ${TARGET_DIR}/backend/.env trên VPS! Hãy tạo tệp .env trước lần deploy đầu tiên."
+              exit 1
+            fi
+
+            echo '${GHCR_TOKEN}' | docker login ghcr.io -u '${OWNER}' --password-stdin
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+            echo "⏳ Kiểm tra sức khỏe hệ thống sau cập nhật (HTTPS :443)..."
+            for i in {1..20}; do
+              if curl -fksS https://127.0.0.1/api/health | grep -q '"status":"ok"'; then
+                echo "✅ VPS đã cập nhật thành công lên bản ${SHA_TAG} và phản hồi HTTPS khỏe mạnh!"
+                break
+              fi
+              if [ "\$i" -eq 20 ]; then
+                echo "❌ Healthcheck trên VPS không phản hồi kịp sau 40 giây!"
+                docker compose -f docker-compose.prod.yml ps
+                exit 1
+              fi
+              sleep 2
+            done
+
+            docker image prune -f
+          EOF
+
+          {
+            echo ""
+            echo "### 🚀 Đã tự động cập nhật VPS thành công!"
+            echo "- **Phiên bản đang chạy:** \`${SHA_TAG}\`"
+            echo "- **Thư mục trên VPS:** \`${TARGET_DIR}\`"
+            echo "- **Kiểm tra sức khỏe \`https://127.0.0.1/api/health\`:** \`200 OK (status: ok)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wipe temporary SSH private key
+        if: always() && steps.check_vps.outputs.ready == 'true'
+        run: rm -f ~/.ssh/deploy_key

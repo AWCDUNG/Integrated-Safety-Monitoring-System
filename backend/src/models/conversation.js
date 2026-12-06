@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 require('./user');
 
 const conversationSchema = new mongoose.Schema({
-  // Đúng 2 người, khác nhau
+  // Đúng 2 người, khác nhau (được sắp xếp thứ tự trước khi upsert tại chatCtrl)
   participants: {
     type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     validate: {
@@ -23,17 +23,11 @@ const conversationSchema = new mongoose.Schema({
   // Số tin chưa đọc theo từng user: { userId: number }
   unreadCount: { type: Map, of: Number, default: {} }
 }, {
-  timestamps: true // tự quản lý createdAt / updatedAt
+  timestamps: true
 });
 
-conversationSchema.index({ participants: 1 });
-conversationSchema.index({ updatedAt: -1 });
-
-// ★ Chống tạo duplicate conversation giữa 2 người
-// participants luôn được sắp xếp trước khi lưu (xem chatCtrl.getOrCreateConversation)
-conversationSchema.index(
-  { participants: 1 },
-  { unique: true, partialFilterExpression: { 'participants.1': { $exists: true } } }
-);
+// Compound multikey index phục vụ cả tìm hội thoại theo thành viên lẫn sắp xếp tin mới nhất
+// (Lưu ý: không đặt unique: true trực tiếp trên mảng multikey participants vì sẽ chặn 1 user tham gia > 1 cuộc trò chuyện)
+conversationSchema.index({ participants: 1, updatedAt: -1 });
 
 module.exports = mongoose.model('Conversation', conversationSchema);

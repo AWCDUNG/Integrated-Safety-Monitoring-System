@@ -1,6 +1,7 @@
 # Integrated Safety Monitoring System
 
 [![CI/CD Quality, Docker & Smoke Test](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/ci.yml/badge.svg)](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/ci.yml)
+[![CD — Publish GHCR & Auto-Deploy VPS](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/cd.yml/badge.svg)](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/cd.yml)
 
 Hệ thống IoT giám sát an toàn toàn diện cho phương tiện container vận chuyển hàng hóa nguy hiểm theo thời gian thực (**ESP32 Firmware + Node.js/Express 5 + Socket.IO + Redis + MongoDB + React 19 Web Dashboard + React Native/Expo Mobile App**).
 
