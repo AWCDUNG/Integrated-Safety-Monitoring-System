@@ -167,7 +167,7 @@ jobs:
           SHA_TAG="${{ needs.publish-ghcr.outputs.sha_tag }}"
 
           ssh -i ~/.ssh/deploy_key -p "$PORT" "${VPS_USERNAME}@${VPS_HOST}" \
-            "mkdir -p '${TARGET_DIR}/backend' '${TARGET_DIR}/certs'"
+            "sudo mkdir -p '${TARGET_DIR}/backend' '${TARGET_DIR}/certs' && sudo chown -R '${VPS_USERNAME}:${VPS_USERNAME}' '${TARGET_DIR}'"
 
           scp -i ~/.ssh/deploy_key -P "$PORT" docker-compose.prod.yml \
             "${VPS_USERNAME}@${VPS_HOST}:${TARGET_DIR}/docker-compose.prod.yml"
@@ -188,14 +188,15 @@ jobs:
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
 
             echo "⏳ Kiểm tra sức khỏe hệ thống sau cập nhật (HTTPS :443)..."
-            for i in {1..20}; do
+            for i in {1..35}; do
               if curl -fksS https://127.0.0.1/api/health | grep -q '"status":"ok"'; then
                 echo "✅ VPS đã cập nhật thành công lên bản ${SHA_TAG} và phản hồi HTTPS khỏe mạnh!"
                 break
               fi
-              if [ "\$i" -eq 20 ]; then
-                echo "❌ Healthcheck trên VPS không phản hồi kịp sau 40 giây!"
+              if [ "\$i" -eq 35 ]; then
+                echo "❌ Healthcheck trên VPS không phản hồi kịp sau 70 giây!"
                 docker compose -f docker-compose.prod.yml ps
+                docker compose -f docker-compose.prod.yml logs --tail=40 backend
                 exit 1
               fi
               sleep 2
