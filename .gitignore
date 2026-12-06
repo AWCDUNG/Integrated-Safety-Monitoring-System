@@ -32,6 +32,9 @@ build/
 web-build/
 uploads/
 backend/uploads/
+backups/
+backend/backups/
+*.ndjson.gz
 coverage/
 **/coverage/
 

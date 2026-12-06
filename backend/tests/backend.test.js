@@ -354,3 +354,50 @@ describe('9. Kiểm tra toàn bộ Mongoose Schemas không bị trùng lặp Ind
     }
   });
 });
+
+describe('10. Kiểm tra sao lưu MongoDB Gzip & Chữ ký AWS S3 SigV4 (backupMongoToS3.js)', () => {
+  const mongoose = require('mongoose');
+  const zlib = require('zlib');
+  const { buildAwsSigV4Headers, serializeBackupRecord } = require('../src/scripts/backupMongoToS3');
+
+  it('Tạo đúng chữ ký chuẩn AWS4-HMAC-SHA256 kèm mã hóa phía máy chủ AES256 cho Amazon S3', () => {
+    const payload = zlib.gzipSync(Buffer.from('{"meta":{"database":"container_monitoring"}}\n', 'utf8'));
+    const fixedDate = new Date('2026-12-06T02:00:00.000Z');
+
+    const signed = buildAwsSigV4Headers({
+      method: 'PUT',
+      bucket: 'container-monitor-backups',
+      region: 'ap-southeast-1',
+      key: 'mongodb-backups/2026/12/container_monitoring-2026-12-06.ndjson.gz',
+      bodyBuffer: payload,
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      now: fixedDate,
+    });
+
+    assert.equal(
+      signed.url,
+      'https://container-monitor-backups.s3.ap-southeast-1.amazonaws.com/mongodb-backups/2026/12/container_monitoring-2026-12-06.ndjson.gz'
+    );
+    assert.equal(signed.headers['x-amz-server-side-encryption'], 'AES256');
+    assert.equal(signed.headers['x-amz-date'], '20261206T020000Z');
+    assert.match(
+      signed.headers.Authorization,
+      /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/20261206\/ap-southeast-1\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-server-side-encryption, Signature=[0-9a-f]{64}$/
+    );
+
+    assert.throws(() => buildAwsSigV4Headers({ bucket: '', key: 'a', bodyBuffer: payload }), /AWS S3/);
+  });
+
+  it('Bảo toàn toàn vẹn kiểu dữ liệu BSON ObjectId ($oid) và Date ($date) khi xuất NDJSON', () => {
+    const oid = new mongoose.Types.ObjectId('507f1f77bcf86cd799439011');
+    const ts = new Date('2026-12-06T03:30:00.000Z');
+    const line = serializeBackupRecord('devicedatas', { _id: oid, deviceId: 'EEE01', timestamp: ts, lpgGas: 120 });
+    const parsed = JSON.parse(line);
+
+    assert.equal(parsed.collection, 'devicedatas');
+    assert.deepEqual(parsed.doc._id, { $oid: '507f1f77bcf86cd799439011' });
+    assert.deepEqual(parsed.doc.timestamp, { $date: '2026-12-06T03:30:00.000Z' });
+    assert.equal(parsed.doc.lpgGas, 120);
+  });
+});

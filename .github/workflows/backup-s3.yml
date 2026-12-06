@@ -1,0 +1,114 @@
+name: Backup — Daily MongoDB to AWS S3
+
+on:
+  # Tự động chạy lúc 19:00 UTC hằng ngày (= 02:00 sáng giờ Việt Nam GMT+7)
+  schedule:
+    - cron: "0 19 * * *"
+  # Cho phép kích hoạt sao lưu tức thì bằng nút "Run workflow" trên giao diện GitHub
+  workflow_dispatch:
+
+concurrency:
+  group: mongodb-s3-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mongodb-s3-backup:
+    name: Daily MongoDB Gzip Backup -> AWS S3 (AES-256)
+    runs-on: ubuntu-latest
+    env:
+      BACKUP_MONGODB_URI: ${{ secrets.BACKUP_MONGODB_URI || secrets.MONGODB_URI }}
+      AWS_REGION: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+      AWS_S3_PREFIX: ${{ secrets.AWS_S3_PREFIX || 'mongodb-backups' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Check MongoDB & AWS S3 Secrets readiness
+        id: check_secrets
+        run: |
+          if [ -n "$BACKUP_MONGODB_URI" ]; then
+            echo "has_mongo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_mongo=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$AWS_S3_BUCKET" ] && [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "has_s3=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_s3=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Chế độ chờ an toàn khi bạn chưa điền khóa AWS S3 & MongoDB vào GitHub Secrets
+      - name: Standby Self-Test (Before AWS S3 Secrets are configured)
+        if: steps.check_secrets.outputs.has_mongo != 'true'
+        working-directory: backend
+        run: |
+          npm test
+          {
+            echo "## ☁️ Sao lưu Tự động MongoDB -> Amazon S3 (Chế độ chờ kết nối)"
+            echo ""
+            echo "✅ Bộ máy nén Gzip và chữ ký số **AWS Signature Version 4 (AES-256)** đã vượt qua kiểm thử tự động."
+            echo ""
+            echo "### 🔑 Danh sách GitHub Secrets cần điền để kích hoạt đẩy bản sao lưu lên AWS S3:"
+            echo "| Tên Secret | Ý nghĩa | Ví dụ |"
+            echo "|---|---|---|"
+            echo "| \`BACKUP_MONGODB_URI\` | Chuỗi kết nối MongoDB Atlas cần sao lưu | \`mongodb+srv://...\` |"
+            echo "| \`AWS_REGION\` | Khu vực đặt Bucket S3 (gần VN nhất là Singapore) | \`ap-southeast-1\` |"
+            echo "| \`AWS_S3_BUCKET\` | Tên S3 Bucket lưu trữ bản sao lưu | \`container-monitor-backups-2026\` |"
+            echo "| \`AWS_ACCESS_KEY_ID\` | Mã định danh IAM User có quyền ghi S3 | \`AKIA...\` |"
+            echo "| \`AWS_SECRET_ACCESS_KEY\` | Khóa bí mật IAM User tương ứng | \`...\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Khi đã cấu hình đủ khóa: trích xuất toàn bộ dữ liệu trước mốc TTL 30 ngày & tải thẳng lên AWS S3
+      - name: Execute Streaming Gzip Backup & Upload to AWS S3
+        if: steps.check_secrets.outputs.has_mongo == 'true'
+        working-directory: backend
+        env:
+          BACKUP_LOCAL_DIR: /tmp/mongo-backups
+          BACKUP_SUMMARY_JSON: /tmp/backup-summary.json
+        run: |
+          node src/scripts/backupMongoToS3.js
+
+          node -e '
+            const fs = require("fs");
+            const s = JSON.parse(fs.readFileSync("/tmp/backup-summary.json", "utf8"));
+            const lines = [
+              "## ☁️ Báo Cáo Sao Lưu Tự Động MongoDB -> Amazon S3",
+              "",
+              "| Thông số | Giá trị |",
+              "|---|---|",
+              `| **Cơ sở dữ liệu** | \`${s.database}\` |`,
+              `| **Thời điểm sao lưu (UTC)** | \`${s.createdAt}\` |`,
+              `| **Tổng số bản ghi bảo toàn** | **${s.totalDocs}** bản ghi |`,
+              `| **Dung lượng sau nén Gzip** | **${s.sizeKB} KB** (\`${s.fileName}\`) |`,
+              `| **Mã băm toàn vẹn SHA-256** | \`${s.checksumSha256}\` |`,
+              `| **Đích lưu trữ AWS S3 (AES-256)** | ${s.s3Uri ? "`" + s.s3Uri + "` (" + s.awsRegion + ")" : "_Lưu Artifact tạm (chưa gắn AWS_S3_BUCKET)_"} |`,
+              "",
+              "### 📊 Chi tiết số lượng bản ghi theo từng bảng (Collection)",
+              "| Collection | Số lượng bản ghi |",
+              "|---|---:|",
+              ...s.collections.map((c) => `| \`${c.collection}\` | ${c.documents} |`),
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          '
+
+      - name: Wipe temporary dump files from runner
+        if: always()
+        run: rm -rf /tmp/mongo-backups /tmp/backup-summary.json
