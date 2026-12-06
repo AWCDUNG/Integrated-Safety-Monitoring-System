@@ -4,6 +4,8 @@
 [![CD — Publish GHCR & Auto-Deploy VPS](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/cd.yml/badge.svg)](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/cd.yml)
 [![Backup — Daily MongoDB to AWS S3](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/backup-s3.yml/badge.svg)](https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System/actions/workflows/backup-s3.yml)
 
+🌐 **Live Production Demo (AWS EC2 + Let's Encrypt HTTPS/HTTP2):** [https://project-container.duckdns.org](https://project-container.duckdns.org)
+
 Hệ thống IoT giám sát an toàn toàn diện cho phương tiện container vận chuyển hàng hóa nguy hiểm theo thời gian thực (**ESP32 Firmware + Node.js/Express 5 + Socket.IO + Redis + MongoDB + React 19 Web Dashboard + React Native/Expo Mobile App**).
 
 ## Kiến trúc hệ thống
