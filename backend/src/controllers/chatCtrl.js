@@ -40,6 +40,7 @@ exports.getMyConversations = async (req, res) => {
       .lean();
 
     for (const conv of conversations) {
+      conv.participants = (conv.participants || []).filter(Boolean);
       for (const p of conv.participants) p.roleName = p.role?.name || 'Unknown';
       conv.myUnread = unreadOf(conv, userId);
     }
@@ -65,18 +66,29 @@ exports.getOrCreateConversation = async (req, res) => {
     const target = await User.findOne({ _id: targetUserId, isActive: true }).select('_id').lean();
     if (!target) return fail(res, 404, 'Người dùng không tồn tại!');
 
-    // ★ Sắp xếp participants để đảm bảo thứ tự nhất quán (chống duplicate)
-    const sorted = [userId, targetUserId].sort();
-    const conversation = await Conversation.findOneAndUpdate(
-      { participants: { $all: sorted, $size: 2 } },
-      {
-        $setOnInsert: {
-          participants: sorted,
-          unreadCount: { [userId]: 0, [targetUserId]: 0 }
-        }
-      },
-      { upsert: true, new: true }
-    );
+    // ★ Sắp xếp participants & dùng pairKey vô hướng để tránh lỗi MongoDB code 54 (NotSingleValueField) khi upsert với $all
+    const sorted = [String(userId), String(targetUserId)].sort();
+    const pairKey = `${sorted[0]}:${sorted[1]}`;
+
+    let conversation = await Conversation.findOne({
+      $or: [{ pairKey }, { participants: { $all: sorted, $size: 2 } }]
+    }).select('_id pairKey').lean();
+
+    if (!conversation) {
+      conversation = await Conversation.findOneAndUpdate(
+        { pairKey },
+        {
+          $setOnInsert: {
+            pairKey,
+            participants: sorted,
+            unreadCount: { [userId]: 0, [targetUserId]: 0 }
+          }
+        },
+        { upsert: true, returnDocument: 'after' }
+      );
+    } else if (!conversation.pairKey) {
+      await Conversation.updateOne({ _id: conversation._id }, { $set: { pairKey } }, { timestamps: false });
+    }
 
     const populated = await Conversation.findById(conversation._id)
       .populate({
@@ -88,6 +100,7 @@ exports.getOrCreateConversation = async (req, res) => {
       .lean();
 
     if (populated) {
+      populated.participants = (populated.participants || []).filter(Boolean);
       for (const p of populated.participants) p.roleName = p.role?.name || 'Unknown';
       populated.myUnread = unreadOf(populated, userId);
     }
@@ -192,7 +205,7 @@ exports.sendMessage = async (req, res) => {
       update.$inc = {};
       recipientIds.forEach(r => { update.$inc[`unreadCount.${r}`] = 1; });
     }
-    const updated = await Conversation.findByIdAndUpdate(conversationId, update, { new: true })
+    const updated = await Conversation.findByIdAndUpdate(conversationId, update, { returnDocument: 'after' })
       .select('unreadCount')
       .lean();
 

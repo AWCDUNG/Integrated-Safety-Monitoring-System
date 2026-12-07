@@ -4,7 +4,13 @@ const mongoose = require('mongoose');
 require('./user');
 
 const conversationSchema = new mongoose.Schema({
-  // Đúng 2 người, khác nhau (được sắp xếp thứ tự trước khi upsert tại chatCtrl)
+  // Khóa định danh cặp hội thoại 1-1 chuẩn hóa ("<smallerId>:<largerId>") giúp upsert nguyên tử không đụng lỗi mảng $all của MongoDB
+  pairKey: {
+    type: String,
+    trim: true,
+  },
+
+  // Đúng 2 người, khác nhau (được sắp xếp thứ tự trước khi tạo tại chatCtrl)
   participants: {
     type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     validate: {
@@ -26,8 +32,9 @@ const conversationSchema = new mongoose.Schema({
   timestamps: true
 });
 
+// Khóa duy nhất theo cặp 2 người dùng (sparse để tương thích ngược với dữ liệu cũ chưa có pairKey)
+conversationSchema.index({ pairKey: 1 }, { unique: true, sparse: true });
 // Compound multikey index phục vụ cả tìm hội thoại theo thành viên lẫn sắp xếp tin mới nhất
-// (Lưu ý: không đặt unique: true trực tiếp trên mảng multikey participants vì sẽ chặn 1 user tham gia > 1 cuộc trò chuyện)
 conversationSchema.index({ participants: 1, updatedAt: -1 });
 
 module.exports = mongoose.model('Conversation', conversationSchema);

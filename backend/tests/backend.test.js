@@ -401,3 +401,80 @@ describe('10. Kiểm tra sao lưu MongoDB Gzip & Chữ ký AWS S3 SigV4 (backupM
     assert.equal(parsed.doc.lpgGas, 120);
   });
 });
+
+describe('11. Kiểm tra tạo hội thoại Chat 1-1 bằng pairKey & chống null participant (chatCtrl.js)', () => {
+  const Conversation = require('../src/models/conversation');
+  const User = require('../src/models/user');
+  const chatCtrl = require('../src/controllers/chatCtrl');
+
+  it('Upsert hội thoại 1-1 bằng khóa vô hướng pairKey (không dùng $all trong upsert gây lỗi MongoDB code 54)', async () => {
+    const uA = '507f1f77bcf86cd799439022';
+    const uB = '507f1f77bcf86cd799439011';
+    const convId = '507f1f77bcf86cd799439099';
+
+    const origUserFindOne = User.findOne;
+    const origConvFindOne = Conversation.findOne;
+    const origConvUpsert = Conversation.findOneAndUpdate;
+    const origConvFindById = Conversation.findById;
+
+    let capturedFilter = null;
+    let capturedOpts = null;
+
+    User.findOne = () => ({ select: () => ({ lean: async () => ({ _id: uB }) }) });
+    Conversation.findOne = () => ({ select: () => ({ lean: async () => null }) });
+    Conversation.findOneAndUpdate = async (filter, _update, opts) => {
+      capturedFilter = filter;
+      capturedOpts = opts;
+      return { _id: convId };
+    };
+    Conversation.findById = () => ({
+      populate: () => ({
+        populate: () => ({
+          lean: async () => ({
+            _id: convId,
+            pairKey: `${uB}:${uA}`,
+            participants: [
+              { _id: uB, name: 'Tài xế B', role: { name: 'Driver' } },
+              null,
+              { _id: uA, name: 'Admin A', role: { name: 'Admin' } },
+            ],
+            unreadCount: { [uA]: 0, [uB]: 0 },
+          }),
+        }),
+      }),
+    });
+
+    try {
+      const req = { user: { id: uA }, body: { targetUserId: uB } };
+      const res = createMockRes();
+      await chatCtrl.getOrCreateConversation(req, res);
+
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(capturedFilter, { pairKey: `${uB}:${uA}` });
+      assert.equal(capturedOpts.returnDocument, 'after');
+      assert.equal(res.body.data.participants.length, 2);
+      assert.equal(res.body.data.participants[0].roleName, 'Driver');
+    } finally {
+      User.findOne = origUserFindOne;
+      Conversation.findOne = origConvFindOne;
+      Conversation.findOneAndUpdate = origConvUpsert;
+      Conversation.findById = origConvFindById;
+    }
+  });
+
+  it('Từ chối chat với chính mình hoặc targetUserId sai định dạng ObjectId', async () => {
+    const selfRes = createMockRes();
+    await chatCtrl.getOrCreateConversation(
+      { user: { id: '507f1f77bcf86cd799439011' }, body: { targetUserId: '507f1f77bcf86cd799439011' } },
+      selfRes
+    );
+    assert.equal(selfRes.statusCode, 400);
+
+    const badRes = createMockRes();
+    await chatCtrl.getOrCreateConversation(
+      { user: { id: '507f1f77bcf86cd799439011' }, body: { targetUserId: 'not-an-id' } },
+      badRes
+    );
+    assert.equal(badRes.statusCode, 400);
+  });
+});

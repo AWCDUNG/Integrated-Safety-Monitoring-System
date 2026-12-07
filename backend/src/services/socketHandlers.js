@@ -155,7 +155,7 @@ const onConnection = (io) => async (socket) => {
         recipientIds.forEach(r => { update.$inc[`unreadCount.${r}`] = 1; });
       }
 
-      const updated = await Conversation.findByIdAndUpdate(conversationId, update, { new: true })
+      const updated = await Conversation.findByIdAndUpdate(conversationId, update, { returnDocument: 'after' })
         .select('unreadCount').lean();
 
       console.log(`[Chat] 💾 ${conversationId} từ ${userId}`);

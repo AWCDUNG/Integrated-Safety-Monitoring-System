@@ -5,7 +5,8 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSocket } from '@/contexts/SocketContext';
 import api, { getErrorMessage } from '@/services/api';
-import { MessageCircle, Send, Search, ChevronLeft, Check, CheckCheck, Smile, X, Paperclip, FileText } from 'lucide-react';
+import { MessageCircle, Send, Search, ChevronLeft, Check, CheckCheck, Smile, X, Paperclip, FileText, Plus } from 'lucide-react';
+import useEscapeKey from '@/hooks/useEscapeKey';
 import toast from 'react-hot-toast';
 
 const MAX_TEXT = 5000;
@@ -82,10 +83,11 @@ function ConversationList({ conversations, activeId, onSelect, onlineUsers, curr
         <h2 className="text-lg font-bold text-slate-900">Tin nhắn</h2>
         <button
           onClick={onNewChat}
-          className="rounded-lg bg-blue-50 p-2 text-blue-700 transition-colors hover:bg-blue-100"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700"
           title="Cuộc trò chuyện mới"
         >
-          <MessageCircle className="size-5" />
+          <Plus className="size-3.5" />
+          <span>Tin mới</span>
         </button>
       </div>
 
@@ -166,6 +168,7 @@ function ConversationList({ conversations, activeId, onSelect, onlineUsers, curr
 // ==========================================
 function NewChatModal({ users, onSelect, onClose, onlineUsers }) {
   const [search, setSearch] = useState('');
+  useEscapeKey(true, onClose);
   const q = search.toLowerCase();
   const filtered = users.filter(u =>
     u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q)
@@ -204,7 +207,13 @@ function NewChatModal({ users, onSelect, onClose, onlineUsers }) {
               </button>
             );
           })}
-          {filtered.length === 0 && <div className="p-4 text-center text-sm text-slate-400">Không tìm thấy</div>}
+          {filtered.length === 0 && (
+            <div className="p-5 text-center text-sm text-slate-400">
+              {users.length === 0
+                ? 'Chưa có thành viên nào khác trong hệ thống. Hãy thêm Quản lý hoặc Tài xế tại mục Người dùng để bắt đầu trò chuyện.'
+                : 'Không tìm thấy người dùng phù hợp'}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -260,7 +269,7 @@ function MessageBubble({ message, isMine, showSeen }) {
 // ==========================================
 // CHAT WINDOW
 // ==========================================
-function ChatWindow({ conversation, currentUserId, socket, onBack }) {
+function ChatWindow({ conversation, currentUserId, socket, onlineUsers = [], onBack, onNewChat }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
@@ -494,15 +503,29 @@ function ChatWindow({ conversation, currentUserId, socket, onBack }) {
 
   if (!conversation) {
     return (
-      <div className="grid h-full place-items-center">
-        <div className="text-center">
-          <MessageCircle className="mx-auto mb-3 size-16 text-slate-200" />
-          <p className="text-lg font-semibold text-slate-500">Chọn một cuộc trò chuyện</p>
-          <p className="text-sm text-slate-400">hoặc bắt đầu cuộc trò chuyện mới</p>
+      <div className="grid h-full place-items-center p-6">
+        <div className="max-w-xs text-center">
+          <div className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl bg-blue-50 text-blue-600">
+            <MessageCircle className="size-7" />
+          </div>
+          <p className="text-base font-bold text-slate-800">Chọn một cuộc trò chuyện</p>
+          <p className="mt-1 text-xs text-slate-500">Liên lạc tức thì với Quản lý đội xe và Tài xế theo thời gian thực</p>
+          {onNewChat && (
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
+            >
+              <Plus className="size-4" />
+              <span>Bắt đầu trò chuyện mới</span>
+            </button>
+          )}
         </div>
       </div>
     );
   }
+
+  const isOtherOnline = Boolean(otherId && onlineUsers.includes(otherId));
 
   // "Đã xem": từ socket, hoặc từ readBy của tin cuối (còn đúng sau khi tải lại trang)
   const last = messages[messages.length - 1];
@@ -515,16 +538,26 @@ function ChatWindow({ conversation, currentUserId, socket, onBack }) {
         <button onClick={onBack} className="rounded-lg p-1 hover:bg-slate-100 lg:hidden">
           <ChevronLeft className="size-5 text-slate-400" />
         </button>
-        <div className="grid size-10 place-items-center rounded-full bg-slate-100 font-bold text-sm text-slate-600">
-          {other?.name?.charAt(0)?.toUpperCase() || '?'}
+        <div className="relative shrink-0">
+          <div className="grid size-10 place-items-center rounded-full bg-slate-100 font-bold text-sm text-slate-600">
+            {other?.name?.charAt(0)?.toUpperCase() || '?'}
+          </div>
+          {isOtherOnline && (
+            <div className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white bg-emerald-500" />
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-bold text-slate-900">{other?.name || 'Không xác định'}</div>
-          <div className="text-xs text-slate-500">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
             {typing ? (
-              <span className="text-blue-600 animate-pulse">Đang nhập...</span>
+              <span className="font-medium text-blue-600 animate-pulse">Đang nhập...</span>
             ) : (
-              other?.roleName || other?.email || ''
+              <>
+                <span>{other?.roleName || other?.email || ''}</span>
+                {isOtherOnline && (
+                  <span className="font-medium text-emerald-600">· Đang trực tuyến</span>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -793,7 +826,12 @@ const ChatPage = () => {
   return (
     <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" style={{ height: 'calc(100vh - 10rem)' }}>
       {pageError && (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{pageError}</div>
+        <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700">
+          <span>{pageError}</span>
+          <button type="button" onClick={() => setPageError('')} className="rounded p-0.5 text-red-500 hover:bg-red-100">
+            <X className="size-3.5" />
+          </button>
+        </div>
       )}
 
       <div className="flex min-h-0 flex-1">
@@ -814,7 +852,9 @@ const ChatPage = () => {
             conversation={activeConv}
             currentUserId={myId}
             socket={socket}
+            onlineUsers={onlineUsers}
             onBack={() => setMobileShowChat(false)}
+            onNewChat={() => setShowNewChat(true)}
           />
         </div>
       </div>

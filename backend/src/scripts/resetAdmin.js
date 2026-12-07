@@ -32,7 +32,7 @@ async function resetAdmin() {
       role: adminRole._id,
       isActive: true
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   console.log(`[ResetAdmin] ✅ Đã cập nhật tài khoản Admin thành công:`);
