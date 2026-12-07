@@ -1,5 +1,5 @@
 // File: src/controllers/userCtrl.js
-// Quản lý tài khoản Người dùng (Admin) & Hồ sơ Tài xế (Admin/Manager)
+// Quản lý tài khoản Người dùng & Hồ sơ Tài xế (Chỉ Admin cao nhất)
 const bcrypt = require('bcryptjs');
 const User = require('../models/user');
 const Role = require('../models/role');
@@ -11,7 +11,8 @@ const { redisDel } = require('../config/redis');
 const { isObjectId, isString, isEmail, normEmail, toDate } = require('../utils/validate');
 
 const BCRYPT_COST = 12;
-const VALID_ROLES = ['Admin', 'Manager', 'Driver'];
+const VALID_ROLES = ['Admin', 'Driver', 'Guest'];
+const DEMO_GUEST_EMAIL = 'guest@container.local';
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
 const serverError = (res, tag, err) => {
@@ -167,6 +168,9 @@ exports.updateUser = async (req, res) => {
       user.name = cleanName;
     }
 
+    if (user.email === DEMO_GUEST_EMAIL && body.roleName !== undefined && body.roleName !== 'Guest') {
+      return fail(res, 400, 'Tài khoản Khách dùng thử mặc định luôn giữ vai trò Guest!');
+    }
     let nextRoleName = oldRoleName;
     if (body.roleName !== undefined) {
       if (!VALID_ROLES.includes(body.roleName)) return fail(res, 400, 'Vai trò không hợp lệ!');
@@ -251,8 +255,12 @@ exports.deleteUser = async (req, res) => {
     if (!isObjectId(id)) return fail(res, 400, 'ID người dùng không hợp lệ!');
     if (String(id) === String(req.user.id)) return fail(res, 400, 'Không thể tự xóa tài khoản đang đăng nhập!');
 
+    const target = await User.findById(id).select('name email').lean();
+    if (!target) return fail(res, 404, 'Người dùng không tồn tại!');
+    if (target.email === DEMO_GUEST_EMAIL) {
+      return fail(res, 400, 'Không thể xóa tài khoản Khách dùng thử mặc định (bạn có thể bấm Khóa nếu muốn tạm tắt chế độ Khách)!');
+    }
     const user = await User.findByIdAndDelete(id).select('name email').lean();
-    if (!user) return fail(res, 404, 'Người dùng không tồn tại!');
 
     await Container.updateMany({ assignedDriver: id }, { $set: { assignedDriver: null } });
     await Promise.allSettled([invalidateUserState(id), redisDel(['containers:active_ids', 'containers:all_ids'])]);

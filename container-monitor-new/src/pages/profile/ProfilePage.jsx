@@ -4,8 +4,14 @@ import { useState, useEffect } from 'react';
 import api, { getErrorMessage } from '../../services/api';
 import PageHeader from '../../components/ui/PageHeader';
 import StatusBadge from '../../components/ui/StatusBadge';
-import { User, Lock, Eye, EyeOff, KeyRound, Truck } from 'lucide-react';
+import { User, Lock, Eye, EyeOff, KeyRound, Truck, Compass } from 'lucide-react';
 import toast from 'react-hot-toast';
+
+const ROLE_DISPLAY = {
+  Admin: 'Admin cao nhất',
+  Driver: 'Tài xế (Driver)',
+  Guest: 'Khách (Chỉ xem)',
+};
 
 const ProfilePage = () => {
   const [profile, setProfile] = useState(null);
@@ -70,7 +76,7 @@ const ProfilePage = () => {
             <div>
               <h2 className="text-xl font-bold text-slate-900">{profile?.name}</h2>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 mt-1">
-                {profile?.role}
+                {ROLE_DISPLAY[profile?.role] || profile?.role}
               </span>
             </div>
           </div>
@@ -82,7 +88,7 @@ const ProfilePage = () => {
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
               <span className="text-sm text-slate-500">Vai trò</span>
-              <span className="text-sm text-slate-800">{profile?.role}</span>
+              <span className="text-sm text-slate-800">{ROLE_DISPLAY[profile?.role] || profile?.role}</span>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
               <span className="text-sm text-slate-500">Trạng thái</span>
@@ -125,7 +131,21 @@ const ProfilePage = () => {
           </div>
         </div>
 
-        {/* Card Đổi mật khẩu */}
+        {/* Card Đổi mật khẩu (Ẩn form trên tài khoản Khách dùng chung guest@container.local) */}
+        {profile?.isDemoGuest || profile?.email === 'guest@container.local' ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-center">
+            <div className="grid size-12 place-items-center rounded-2xl bg-blue-50 text-blue-600 mb-4">
+              <Compass className="size-6" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900">Phiên Khách Trải Nghiệm Nhanh</h2>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+              Bạn đang sử dụng tài khoản <strong>Khách dùng thử công cộng (Chỉ xem)</strong> để tham quan hệ thống trực tiếp mà không cần mật khẩu.
+            </p>
+            <p className="mt-3 text-xs text-slate-500">
+              Nếu bạn muốn có mật khẩu cá nhân hoặc cần Quản trị viên nâng quyền thành <strong>Tài xế (Driver)</strong>, vui lòng Đăng xuất và tạo tài khoản bằng Email riêng tại trang Đăng ký.
+            </p>
+          </div>
+        ) : (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -206,6 +226,7 @@ const ProfilePage = () => {
             </button>
           </form>
         </div>
+        )}
       </div>
     </div>
   );

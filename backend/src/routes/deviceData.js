@@ -7,15 +7,15 @@ const ctrl = require('../controllers/deviceDataCtrl');
 const { verifyApiKey } = require('../middlewares/apiKey');
 const { verifyToken, checkRole } = require('../middlewares/auth');
 
-const ANY_ROLE = ['Admin', 'Manager', 'Driver'];
-const STAFF = ['Admin', 'Manager'];
+const ALL_ROLES = ['Admin', 'Driver', 'Guest'];
+const FLEET_VIEW = ['Admin', 'Guest'];
 
 // Thiết bị gửi dữ liệu — API Key
 router.post('/', verifyApiKey, ctrl.postDeviceData);
 
-// Frontend đọc — JWT + role (Driver chỉ xem được xe của mình, kiểm tra trong controller)
-router.get('/latest',  verifyToken, checkRole(ANY_ROLE), ctrl.getLatestData);
-router.get('/history', verifyToken, checkRole(ANY_ROLE), ctrl.getHistoryData);
-router.get('/all',     verifyToken, checkRole(STAFF),     ctrl.getAllDevicesLatest);
+// Frontend đọc — JWT + role (Guest chỉ đọc; Driver chỉ xem được xe của mình)
+router.get('/latest',  verifyToken, checkRole(ALL_ROLES),  ctrl.getLatestData);
+router.get('/history', verifyToken, checkRole(ALL_ROLES),  ctrl.getHistoryData);
+router.get('/all',     verifyToken, checkRole(FLEET_VIEW), ctrl.getAllDevicesLatest);
 
 module.exports = router;

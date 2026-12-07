@@ -117,7 +117,7 @@ const ContainerCard = memo(function ContainerCard({ item, live, onPress }) {
 export default function ContainerListScreen({ navigation }) {
   const { user } = useAuth();
   const { latestByDevice } = useSocket();
-  const isStaff = user?.role === 'Admin' || user?.role === 'Manager';
+  const isStaff = user?.role === 'Admin' || user?.role === 'Guest';
   const [containers, setContainers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

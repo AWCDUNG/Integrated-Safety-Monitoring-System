@@ -80,7 +80,7 @@ const MapSyncController = ({ center, focusKey, isFullscreen }) => {
 };
 
 const GPSTrackingPage = () => {
-  const { isAdmin, isManager } = useAuth();
+  const { isAdmin, isGuest } = useAuth();
   const { socket, connected } = useSocket();
   const [data, setData] = useState(null);
   const [containers, setContainers] = useState([]);
@@ -144,14 +144,14 @@ const GPSTrackingPage = () => {
 
   useEffect(() => {
     let cancelled = false;
-    const isStaff = isAdmin() || isManager();
+    const canViewFleet = isAdmin() || isGuest();
 
     const loadInitial = async () => {
       try {
         let list = [];
         let allData = [];
 
-        if (isStaff) {
+        if (canViewFleet) {
           const [cRes, dRes] = await Promise.all([
             api.get('/containers'),
             api.get('/device-data/all').catch(() => ({ data: { data: [] } })),
@@ -198,7 +198,7 @@ const GPSTrackingPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, isManager]);
+  }, [isAdmin, isGuest]);
 
   useEffect(() => {
     if (!selectedDevice || selectedDevice === 'undefined') return;

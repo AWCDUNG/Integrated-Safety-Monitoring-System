@@ -20,7 +20,7 @@ import { CONFIG } from '../../config';
 import { loginStyles as styles } from '../../styles/loginStyles';
 
 export default function LoginScreen() {
-  const { login } = useAuth();
+  const { login, loginAsGuest } = useAuth();
   const passRef = useRef(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -93,6 +93,18 @@ export default function LoginScreen() {
       // Thành công: Navigator tự chuyển màn hình, không cần setLoading(false)
     } catch (e) {
       setError(e.message || 'Kiểm tra lại tài khoản hoặc kết nối máy chủ');
+      setLoading(false);
+    }
+  };
+
+  const handleGuest = async () => {
+    if (loading) return;
+    try {
+      setError('');
+      setLoading(true);
+      await loginAsGuest();
+    } catch (e) {
+      setError(e.message || 'Không thể vào chế độ Khách lúc này');
       setLoading(false);
     }
   };
@@ -213,6 +225,29 @@ export default function LoginScreen() {
                     <Text style={styles.buttonText}>ĐĂNG NHẬP</Text>
                   )}
                 </LinearGradient>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleGuest}
+                disabled={loading}
+                activeOpacity={0.8}
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: 'rgba(56, 189, 248, 0.35)',
+                  backgroundColor: 'rgba(56, 189, 248, 0.08)',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Ionicons name="eye-outline" size={16} color="#38bdf8" />
+                <Text style={{ color: '#7dd3fc', fontSize: 13, fontWeight: '600' }}>
+                  Vào xem nhanh với tư cách Khách
+                </Text>
               </TouchableOpacity>
             </View>
 

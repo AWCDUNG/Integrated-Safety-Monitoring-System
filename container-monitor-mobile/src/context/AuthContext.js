@@ -75,6 +75,18 @@ export const AuthProvider = ({ children }) => {
     return userData;
   }, []);
 
+  const loginAsGuest = useCallback(async () => {
+    const response = await authApi.guestLogin();
+    const { token: jwtToken, user: userData } = response;
+    await AsyncStorage.multiSet([
+      ['token', jwtToken],
+      ['user', JSON.stringify(userData)],
+    ]);
+    setToken(jwtToken);
+    setUser(userData);
+    return userData;
+  }, []);
+
   const logout = useCallback(async () => {
     // Backend không có endpoint logout → chỉ xóa phiên local
     await AsyncStorage.multiRemove(['token', 'user']).catch(() => {});
@@ -83,8 +95,8 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const value = useMemo(
-    () => ({ user, token, isLoading, isAuthenticated: !!user, login, logout }),
-    [user, token, isLoading, login, logout]
+    () => ({ user, token, isLoading, isAuthenticated: !!user, login, loginAsGuest, logout }),
+    [user, token, isLoading, login, loginAsGuest, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

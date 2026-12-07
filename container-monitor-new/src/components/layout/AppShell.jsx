@@ -9,26 +9,35 @@ import Button from "@/components/ui/Button";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import ScreenState from "@/components/ui/ScreenState";
 
+const ALL_ROLES = ["Admin", "Driver", "Guest"];
+const ADMIN_ONLY = ["Admin"];
+
+const ROLE_LABEL = {
+  Admin: "Admin cao nhất",
+  Driver: "Tài xế",
+  Guest: "Khách (Chỉ xem)",
+};
+
 const items = [
-  { to: "/dashboard", label: "Tổng quan", icon: Gauge, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/profile", label: "Hồ sơ", icon: UserRound, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/messages", label: "Tin nhắn", icon: MessageCircle, roles: ["Admin", "Manager", "Driver"] },
-  { group: "GIÁM SÁT", roles: ["Admin", "Manager", "Driver"] },
-  { to: "/environment", label: "Môi trường", icon: CloudSun, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/gas-monitor", label: "Khí gas", icon: Flame, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/security", label: "An ninh", icon: ShieldCheck, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/motion", label: "Chuyển động", icon: Vibrate, roles: ["Admin", "Manager", "Driver"] },
-  { to: "/gps-tracking", label: "Theo dõi GPS", icon: LocateFixed, roles: ["Admin", "Manager", "Driver"] },
-  { group: "VẬN HÀNH", roles: ["Admin", "Manager"] },
-  { to: "/alerts", label: "Cảnh báo", icon: Bell, roles: ["Admin", "Manager"] },
-  { to: "/containers", label: "Container", icon: Boxes, roles: ["Admin", "Manager"] },
-  { to: "/drivers", label: "Tài xế", icon: Truck, roles: ["Admin", "Manager"] },
-  { to: "/reports", label: "Báo cáo", icon: FileBarChart, roles: ["Admin", "Manager"] },
-  { to: "/schedule", label: "Lịch trình", icon: Calendar, roles: ["Admin", "Manager"] },
-  { to: "/maintenance", label: "Bảo trì", icon: Wrench, roles: ["Admin", "Manager"] },
-  { group: "HỆ THỐNG", roles: ["Admin"] },
-  { to: "/users", label: "Người dùng", icon: UsersRound, roles: ["Admin"] },
-  { to: "/settings", label: "Cài đặt", icon: Settings, roles: ["Admin", "Manager", "Driver"] },
+  { to: "/dashboard", label: "Tổng quan", icon: Gauge, roles: ALL_ROLES },
+  { to: "/profile", label: "Hồ sơ", icon: UserRound, roles: ALL_ROLES },
+  { to: "/messages", label: "Tin nhắn", icon: MessageCircle, roles: ALL_ROLES },
+  { group: "GIÁM SÁT", roles: ALL_ROLES },
+  { to: "/environment", label: "Môi trường", icon: CloudSun, roles: ALL_ROLES },
+  { to: "/gas-monitor", label: "Khí gas", icon: Flame, roles: ALL_ROLES },
+  { to: "/security", label: "An ninh", icon: ShieldCheck, roles: ALL_ROLES },
+  { to: "/motion", label: "Chuyển động", icon: Vibrate, roles: ALL_ROLES },
+  { to: "/gps-tracking", label: "Theo dõi GPS", icon: LocateFixed, roles: ALL_ROLES },
+  { group: "QUẢN TRỊ VẬN HÀNH", roles: ADMIN_ONLY },
+  { to: "/alerts", label: "Cảnh báo", icon: Bell, roles: ADMIN_ONLY },
+  { to: "/containers", label: "Container", icon: Boxes, roles: ADMIN_ONLY },
+  { to: "/drivers", label: "Tài xế", icon: Truck, roles: ADMIN_ONLY },
+  { to: "/reports", label: "Báo cáo", icon: FileBarChart, roles: ADMIN_ONLY },
+  { to: "/schedule", label: "Lịch trình", icon: Calendar, roles: ADMIN_ONLY },
+  { to: "/maintenance", label: "Bảo trì", icon: Wrench, roles: ADMIN_ONLY },
+  { group: "HỆ THỐNG", roles: ADMIN_ONLY },
+  { to: "/users", label: "Người dùng", icon: UsersRound, roles: ADMIN_ONLY },
+  { to: "/settings", label: "Cài đặt", icon: Settings, roles: ALL_ROLES },
 ];
 
 // Khớp /containers và /containers/abc, không khớp /containers-x
@@ -97,13 +106,15 @@ export default function AppShell() {
     };
   }, [isAuthenticated, socket, refreshUnread]);
 
-  // Badge cảnh báo chưa xử lý
+  // Badge cảnh báo chưa xử lý (dành cho Admin)
+  const isAdminRole = user?.role === "Admin";
   const refreshAlerts = useCallback(() => {
+    if (!isAdminRole) return;
     api.get("/alerts/summary").then((res) => setActiveAlerts(res.data?.data?.active || 0)).catch(() => {});
-  }, []);
+  }, [isAdminRole]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !isAdminRole) {
       Promise.resolve().then(() => setActiveAlerts(0));
       return;
     }
@@ -118,7 +129,7 @@ export default function AppShell() {
       socket.off("alert:new", debounced);
       socket.off("alert:updated", debounced);
     };
-  }, [isAuthenticated, socket, refreshAlerts]);
+  }, [isAuthenticated, isAdminRole, socket, refreshAlerts]);
 
   const visible = useMemo(() => items.filter((item) => item.roles.includes(user?.role)), [user?.role]);
   const current = route?.label || "Container Monitor";
@@ -184,7 +195,7 @@ export default function AppShell() {
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-white">{user?.name}</div>
-              <div className="text-xs text-slate-400">{user?.role}</div>
+              <div className="text-xs text-slate-400">{ROLE_LABEL[user?.role] || user?.role}</div>
             </div>
           </Link>
         )}
@@ -240,7 +251,7 @@ export default function AppShell() {
             </Button>
             <div className="hidden text-right sm:block">
               <div className="text-sm font-semibold text-slate-800">{user?.name}</div>
-              <div className="text-xs text-slate-500">{user?.role}</div>
+              <div className="text-xs text-slate-500">{ROLE_LABEL[user?.role] || user?.role}</div>
             </div>
             <Button variant="ghost" className="size-9 px-0 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg" onClick={signOut} aria-label="Đăng xuất" title="Đăng xuất">
               <LogOut className="size-4.5" />

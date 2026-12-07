@@ -4,7 +4,6 @@
 
 // Tạo Role + tài khoản Admin. Lệnh: node src/scripts/seedRoles.js
 // Admin lấy từ .env: ADMIN_EMAIL, ADMIN_PASSWORD (production bắt buộc có ADMIN_PASSWORD)
-require('dotenv').config();
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
@@ -15,10 +14,39 @@ const isProd = process.env.NODE_ENV === 'production';
 const BCRYPT_COST = 12;
 
 const ROLES = [
-  { name: 'Admin', description: 'Quản trị viên hệ thống - Toàn quyền' },
-  { name: 'Manager', description: 'Quản lý đội xe - Xem tất cả dữ liệu' },
-  { name: 'Driver', description: 'Tài xế - Xem dữ liệu container mình phụ trách' }
+  { name: 'Admin', description: 'Quản trị viên cao nhất - Toàn quyền điều hành hệ thống' },
+  { name: 'Driver', description: 'Tài xế - Xem dữ liệu container & chuyến hàng mình phụ trách' },
+  { name: 'Guest', description: 'Khách tham quan - Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ (Chỉ đọc)' }
 ];
+
+const DEMO_GUEST_EMAIL = 'guest@container.local';
+const DEMO_GUEST_NAME = 'Khách tham quan';
+
+async function migrateLegacyManagerAndSeedGuest() {
+  const guestRole = await Role.findOne({ name: 'Guest' }).select('_id').lean();
+  if (!guestRole) return;
+
+  const legacyManager = await Role.findOne({ name: 'Manager' }).select('_id').lean();
+  if (legacyManager) {
+    const res = await User.updateMany({ role: legacyManager._id }, { $set: { role: guestRole._id } });
+    await Role.deleteOne({ _id: legacyManager._id });
+    if (res.modifiedCount > 0) {
+      console.log(`[Seed] 🔄 Đã chuyển đổi ${res.modifiedCount} tài khoản Manager cũ sang vai trò Guest (Khách).`);
+    }
+  }
+
+  if (!(await User.exists({ email: DEMO_GUEST_EMAIL }))) {
+    const randomPw = crypto.randomBytes(24).toString('base64url');
+    await User.create({
+      name: DEMO_GUEST_NAME,
+      email: DEMO_GUEST_EMAIL,
+      password: await bcrypt.hash(randomPw, BCRYPT_COST),
+      role: guestRole._id,
+      isActive: true
+    });
+    console.log(`[Seed] ✅ Đã tạo tài khoản Khách trải nghiệm nhanh: ${DEMO_GUEST_EMAIL}`);
+  }
+}
 
 const ADMIN_NAME = process.env.ADMIN_NAME || 'System Admin';
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@container.local').toLowerCase().trim();
@@ -42,9 +70,10 @@ const main = async () => {
 
   // ===== ROLES (idempotent) =====
   for (const role of ROLES) {
-    const r = await Role.updateOne({ name: role.name }, { $setOnInsert: role }, { upsert: true });
-    console.log(r.upsertedCount ? `[Seed] ✅ Đã tạo Role: ${role.name}` : `[Seed] ⏩ Role "${role.name}" đã tồn tại`);
+    const r = await Role.updateOne({ name: role.name }, { $set: { description: role.description } }, { upsert: true });
+    console.log(r.upsertedCount ? `[Seed] ✅ Đã tạo Role: ${role.name}` : `[Seed] ⏩ Role "${role.name}" đã sẵn sàng`);
   }
+  await migrateLegacyManagerAndSeedGuest();
 
   // ===== ADMIN =====
   if (await User.exists({ email: ADMIN_EMAIL })) {
@@ -68,8 +97,9 @@ const main = async () => {
 const seedRolesAndAdmin = async () => {
   try {
     for (const role of ROLES) {
-      await Role.updateOne({ name: role.name }, { $setOnInsert: role }, { upsert: true });
+      await Role.updateOne({ name: role.name }, { $set: { description: role.description } }, { upsert: true });
     }
+    await migrateLegacyManagerAndSeedGuest();
 
     if (await User.exists({ email: ADMIN_EMAIL })) return;
 
@@ -102,9 +132,10 @@ const seedRolesAndAdmin = async () => {
 };
 
 if (require.main === module) {
+  require('dotenv').config();
   main()
     .catch((err) => { console.error('[Seed] ❌ Lỗi:', err.message); process.exitCode = 1; })
     .finally(() => mongoose.disconnect());
 }
 
-module.exports = { seedRolesAndAdmin, ROLES };
+module.exports = { seedRolesAndAdmin, ROLES, DEMO_GUEST_EMAIL };

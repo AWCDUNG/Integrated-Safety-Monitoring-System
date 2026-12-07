@@ -76,10 +76,10 @@ const makeEmptyForm = () => ({
 });
 
 export default function SchedulePage() {
-  const { isAdmin, isManager } = useAuth();
+  const { isAdmin } = useAuth();
   const { socket } = useSocket();
   const admin = isAdmin();
-  const staff = admin || isManager();
+  const staff = admin;
 
   const [trips, setTrips] = useState([]);
   const [containers, setContainers] = useState([]);

@@ -138,7 +138,8 @@ const LiveCard = memo(function LiveCard({ title, deviceId, live, onPress }) {
 export default function DashboardScreen({ navigation }) {
   const { user } = useAuth();
   const { socket, isConnected, latestByDevice } = useSocket();
-  const isStaff = user?.role === 'Admin' || user?.role === 'Manager';
+  const isGuest = user?.role === 'Guest';
+  const isStaff = user?.role === 'Admin' || isGuest;
 
   const [containers, setContainers] = useState([]);
   const [restByDevice, setRestByDevice] = useState({});
@@ -152,7 +153,9 @@ export default function DashboardScreen({ navigation }) {
   const fetchDashboardData = useCallback(async () => {
     try {
       setError(null);
-      const tripsPromise = scheduleApi.getSchedules({ limit: 8 }).catch(() => ({ data: [] }));
+      const tripsPromise = isGuest
+        ? Promise.resolve({ data: [] })
+        : scheduleApi.getSchedules({ limit: 8 }).catch(() => ({ data: [] }));
       if (isStaff) {
         const [res, allRes, tripsRes] = await Promise.all([
           containerApi.getAllContainers(),

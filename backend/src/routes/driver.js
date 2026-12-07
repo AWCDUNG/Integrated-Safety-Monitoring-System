@@ -6,7 +6,7 @@ const { verifyToken, checkRole } = require('../middlewares/auth');
 
 router.use(verifyToken);
 
-router.get('/', checkRole(['Admin', 'Manager']), userCtrl.getDrivers);
+router.get('/', checkRole(['Admin']), userCtrl.getDrivers);
 router.patch('/:id', checkRole(['Admin']), userCtrl.updateDriverProfile);
 
 module.exports = router;

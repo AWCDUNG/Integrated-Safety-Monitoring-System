@@ -26,7 +26,7 @@ export default function useSensorData() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const role = user?.role;
-  const isStaff = role === "Admin" || role === "Manager";
+  const canViewFleet = role === "Admin" || role === "Guest";
 
   const [containers, setContainers] = useState(() => {
     syncCacheOwner(userId);
@@ -54,16 +54,16 @@ export default function useSensorData() {
     });
   }, [selectedDevice]);
 
-  // Danh sách xe: Admin/Manager → /containers, Driver → /containers/my
+  // Danh sách xe: Admin/Guest (chỉ đọc) → /containers, Driver → /containers/my
   useEffect(() => {
     if (!role) return;
     let cancelled = false;
 
     const loadContainers = async () => {
       try {
-        const response = await api.get(isStaff ? "/containers" : "/containers/my");
+        const response = await api.get(canViewFleet ? "/containers" : "/containers/my");
         const raw = response.data.data;
-        const list = isStaff ? raw || [] : raw ? [raw] : [];
+        const list = canViewFleet ? raw || [] : raw ? [raw] : [];
         if (cancelled) return;
 
         cachedContainers = list;
@@ -77,7 +77,7 @@ export default function useSensorData() {
         if (list.length === 0) setLoading(false);
       } catch (err) {
         if (cancelled) return;
-        if (!isStaff && err.response?.status === 404) {
+        if (!canViewFleet && err.response?.status === 404) {
           // Driver chưa được gán xe — không coi là lỗi chặn giao diện
           cachedContainers = [];
           setContainers([]);
@@ -96,7 +96,7 @@ export default function useSensorData() {
     return () => {
       cancelled = true;
     };
-  }, [role, isStaff]);
+  }, [role, canViewFleet]);
 
   // Lấy dữ liệu mới nhất khi chọn thiết bị (không báo lỗi đỏ khi thiết bị chưa gửi gói tin đầu tiên)
   useEffect(() => {

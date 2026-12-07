@@ -4,9 +4,7 @@ const router = express.Router();
 const reportCtrl = require('../controllers/reportCtrl');
 const { verifyToken, checkRole } = require('../middlewares/auth');
 
-const STAFF = ['Admin', 'Manager'];
-
-router.use(verifyToken, checkRole(STAFF));
+router.use(verifyToken, checkRole(['Admin']));
 
 router.get('/overview', reportCtrl.getReportOverview);
 router.get('/export', reportCtrl.exportReportCsv);

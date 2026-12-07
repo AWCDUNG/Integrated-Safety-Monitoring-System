@@ -9,10 +9,10 @@ const serverError = (res, tag, err) => {
   return fail(res, 500, 'Lỗi server');
 };
 
-// null = Admin/Manager xem tất cả; string = deviceId của Driver; '__NONE__' = Driver chưa gán xe
+// null = Admin/Guest xem toàn đội xe (Guest chỉ đọc); string = deviceId của Driver; '__NONE__' = Driver chưa gán xe
 async function getDriverDeviceScope(req) {
   const role = req.user?.roleName;
-  if (role === 'Admin' || role === 'Manager') return null;
+  if (role === 'Admin' || role === 'Guest') return null;
   const container = await Container.findOne({ assignedDriver: req.user.id }).select('deviceId').lean();
   return container?.deviceId || '__NONE__';
 }

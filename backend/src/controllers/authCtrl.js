@@ -16,10 +16,12 @@ const BCRYPT_COST = 12;
 const OTP_TTL = 300;      // 5 phút
 const MAX_OTP_TRIES = 5;
 
-// ★ BẢO MẬT: Mặc định chỉ cho phép tự đăng ký vai trò Driver.
-// Manager/Admin phải được Admin tạo thủ công để tránh leo thang quyền.
-const REGISTERABLE_ROLES = (process.env.REGISTERABLE_ROLES || 'Driver')
+// ★ BẢO MẬT: Mặc định người dùng tự đăng ký là Khách (Guest - Chỉ xem).
+// Chỉ Admin cao nhất mới được quyền nâng cấp tài khoản lên Tài xế (Driver) hoặc Admin.
+const REGISTERABLE_ROLES = (process.env.REGISTERABLE_ROLES || 'Guest')
   .split(',').map(s => s.trim()).filter(Boolean);
+
+const DEMO_GUEST_EMAIL = 'guest@container.local';
 
 // Hash giả để login luôn tốn thời gian bcrypt dù email không tồn tại
 const DUMMY_HASH = bcrypt.hashSync('dummy-password', BCRYPT_COST);
@@ -40,6 +42,9 @@ exports.requestOTP = async (req, res) => {
   try {
     const email = typeof req.body?.email === 'string' ? normEmail(req.body.email) : '';
     if (!isEmail(email)) return fail(res, 400, 'Email không hợp lệ!');
+    if (email === DEMO_GUEST_EMAIL) {
+      return fail(res, 403, 'Tài khoản Khách dùng thử không sử dụng mật khẩu riêng. Hãy bấm nút Vào nhanh chế độ Khách!');
+    }
 
     if (await User.exists({ email })) {
       return fail(res, 400, 'Email này đã được sử dụng!');
@@ -100,7 +105,7 @@ exports.register = async (req, res) => {
       return fail(res, 400, 'Thông tin đăng ký không hợp lệ (mật khẩu 8–72 ký tự)!');
     }
 
-    const selectedRoleName = roleName || 'Driver';
+    const selectedRoleName = roleName || 'Guest';
 
     if (!REGISTERABLE_ROLES.includes(selectedRoleName)) {
       return fail(res, 403,
@@ -209,10 +214,64 @@ exports.login = async (req, res) => {
     res.status(200).json({
       message: 'Đăng nhập thành công!',
       token,
-      user: { id: user._id, name: user.name, email: user.email, role: user.role.name }
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role.name,
+        isDemoGuest: user.email === DEMO_GUEST_EMAIL,
+      }
     });
   } catch (error) {
     serverError(res, 'login', error);
+  }
+};
+
+// ==========================================
+// 3.5. VÀO XEM NHANH VỚI TƯ CÁCH KHÁCH (1-Click Demo Guest)
+// ==========================================
+exports.guestLogin = async (_req, res) => {
+  try {
+    let guestRole = await Role.findOne({ name: 'Guest' }).select('_id name').lean();
+    if (!guestRole) {
+      const createdRole = await Role.create({
+        name: 'Guest',
+        description: 'Khách tham quan - Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ (Chỉ đọc)',
+      });
+      guestRole = { _id: createdRole._id, name: 'Guest' };
+    }
+
+    let guestUser = await User.findOne({ email: DEMO_GUEST_EMAIL }).lean();
+    if (!guestUser) {
+      const randomPw = crypto.randomBytes(24).toString('base64url');
+      const doc = await User.create({
+        name: 'Khách tham quan',
+        email: DEMO_GUEST_EMAIL,
+        password: await bcrypt.hash(randomPw, BCRYPT_COST),
+        role: guestRole._id,
+        isActive: true,
+      });
+      guestUser = doc.toObject();
+    }
+
+    if (!guestUser.isActive) {
+      return fail(res, 403, 'Chế độ Khách trải nghiệm nhanh hiện đang tạm khóa bởi Quản trị viên!');
+    }
+
+    const token = generateToken(guestUser._id, guestRole._id);
+    res.status(200).json({
+      message: 'Đã vào chế độ Khách tham quan (Chỉ xem)!',
+      token,
+      user: {
+        id: guestUser._id,
+        name: guestUser.name,
+        email: guestUser.email,
+        role: 'Guest',
+        isDemoGuest: true,
+      },
+    });
+  } catch (error) {
+    serverError(res, 'guestLogin', error);
   }
 };
 
@@ -246,6 +305,7 @@ exports.getMe = async (req, res) => {
         email: user.email,
         role: roleName,
         isActive: user.isActive,
+        isDemoGuest: user.email === DEMO_GUEST_EMAIL,
         driverProfile: roleName === 'Driver' ? user.driverProfile || {} : undefined,
         assignedContainer,
         createdAt: user.createdAt
@@ -264,6 +324,9 @@ exports.requestResetOTP = async (req, res) => {
   try {
     const email = typeof req.body?.email === 'string' ? normEmail(req.body.email) : '';
     if (!isEmail(email)) return fail(res, 400, 'Email không hợp lệ!');
+    if (email === DEMO_GUEST_EMAIL) {
+      return fail(res, 403, 'Tài khoản Khách dùng thử không sử dụng mật khẩu riêng. Hãy bấm nút Vào nhanh chế độ Khách!');
+    }
 
     const user = await User.findOne({ email }).select('_id isActive').lean();
     if (!user) {
@@ -321,6 +384,9 @@ exports.resetPassword = async (req, res) => {
 
     if (!isEmail(email) || !isString(inputOtp, { max: 16 }) || !isString(newPassword, { min: 8, max: 72 })) {
       return fail(res, 400, 'Thông tin không hợp lệ (mật khẩu mới từ 8–72 ký tự)!');
+    }
+    if (email === DEMO_GUEST_EMAIL) {
+      return fail(res, 403, 'Tài khoản Khách dùng thử không cho phép đặt lại mật khẩu!');
     }
 
     const user = await User.findOne({ email }).select('_id isActive').lean();
@@ -385,9 +451,12 @@ exports.changePassword = async (req, res) => {
       return fail(res, 400, 'Mật khẩu mới phải khác mật khẩu hiện tại!');
     }
 
-    const user = await User.findById(req.user.id).select('+password isActive');
+    const user = await User.findById(req.user.id).select('+password email isActive');
     if (!user) return fail(res, 404, 'Người dùng không tồn tại!');
     if (!user.isActive) return fail(res, 403, 'Tài khoản đã bị vô hiệu hóa!');
+    if (user.email === DEMO_GUEST_EMAIL) {
+      return fail(res, 403, 'Tài khoản Khách dùng thử công cộng không cho phép đổi mật khẩu. Hãy đăng ký tài khoản riêng nếu cần!');
+    }
 
     const isMatch = await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) return fail(res, 400, 'Mật khẩu hiện tại không chính xác!');

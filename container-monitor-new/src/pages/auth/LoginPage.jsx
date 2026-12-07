@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { useNavigate, Link } from '@tanstack/react-router';
 import {
-  Activity, BarChart3, ShieldCheck, Truck, Mail, Lock, Eye, EyeOff,
-  LogIn, RotateCw, AlertCircle, Thermometer, Flame, Gauge, MapPin, KeyRound, CheckCircle2, X,
+  Activity, Compass, ShieldCheck, Truck, Mail, Lock, Eye, EyeOff,
+  LogIn, RotateCw, AlertCircle, Thermometer, Flame, Gauge, MapPin, KeyRound, CheckCircle2, X, Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import useEscapeKey from '../../hooks/useEscapeKey';
@@ -11,9 +11,9 @@ import api, { getErrorMessage } from '../../services/api';
 import toast from 'react-hot-toast';
 
 const ROLES = [
-  { key: 'Driver', label: 'Tài xế', desc: 'Xem dữ liệu xe mình phụ trách', icon: Truck },
-  { key: 'Manager', label: 'Quản lý', desc: 'Quản lý đội xe, xem tất cả dữ liệu', icon: BarChart3 },
-  { key: 'Admin', label: 'Admin', desc: 'Toàn quyền hệ thống (tài khoản do hệ thống cấp)', icon: ShieldCheck },
+  { key: 'Guest', label: 'Khách', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ (Chỉ đọc)', icon: Compass },
+  { key: 'Driver', label: 'Tài xế', desc: 'Theo dõi phương tiện & chuyến hàng được phân công', icon: Truck },
+  { key: 'Admin', label: 'Admin', desc: 'Quản trị viên cao nhất — Toàn quyền điều hành hệ thống', icon: ShieldCheck },
 ];
 
 const inputCls =
@@ -114,12 +114,13 @@ const Showcase = () => (
 );
 
 const LoginPage = () => {
-  const [role, setRole] = useState('Driver');
+  const [role, setRole] = useState('Guest');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
 
   // Quên mật khẩu qua OTP
   const [resetOpen, setResetOpen] = useState(false);
@@ -130,8 +131,23 @@ const LoginPage = () => {
   const [resetMsg, setResetMsg] = useState({ type: '', text: '' });
   const [resetBusy, setResetBusy] = useState(false);
 
-  const { login, logout } = useAuth();
+  const { login, loginAsGuest, logout } = useAuth();
   const navigate = useNavigate();
+
+  const handleQuickGuest = async () => {
+    if (loading || guestLoading) return;
+    setError('');
+    setGuestLoading(true);
+    try {
+      await loginAsGuest();
+      toast.success('Đã vào chế độ Khách tham quan (Chỉ xem)!');
+      navigate({ to: '/dashboard' });
+    } catch (err) {
+      setError(getErrorMessage(err, 'Không thể khởi tạo phiên Khách lúc này'));
+    } finally {
+      setGuestLoading(false);
+    }
+  };
 
   useEscapeKey(resetOpen, () => setResetOpen(false));
 
@@ -317,7 +333,7 @@ const LoginPage = () => {
             </div>
 
             <button
-              type="submit" disabled={loading}
+              type="submit" disabled={loading || guestLoading}
               className="group flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/30 transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-600/40 active:translate-y-0 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {loading
@@ -326,11 +342,32 @@ const LoginPage = () => {
             </button>
           </form>
 
-          <p className="mt-8 text-center text-sm text-slate-500">
-            {role === 'Admin' ? (
-              'Admin dùng tài khoản mặc định do hệ thống cấp'
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-slate-200" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Trải nghiệm ngay</span>
+            <div className="h-px flex-1 bg-slate-200" />
+          </div>
+
+          <button
+            type="button"
+            disabled={loading || guestLoading}
+            onClick={handleQuickGuest}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 text-xs font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100/70 disabled:opacity-60"
+          >
+            {guestLoading ? (
+              <><RotateCw className="size-4 animate-spin" />Đang mở chế độ Khách...</>
             ) : (
-              <>Chưa có tài khoản? <Link to="/register" className="font-semibold text-blue-600 hover:underline">Đăng ký ngay</Link></>
+              <><Sparkles className="size-4 text-blue-600" />Vào xem nhanh với tư cách Khách (Không cần mật khẩu)</>
+            )}
+          </button>
+
+          <p className="mt-6 text-center text-sm text-slate-500">
+            {role === 'Admin' ? (
+              'Admin cao nhất dùng tài khoản quản trị hệ thống'
+            ) : role === 'Driver' ? (
+              'Tài khoản Tài xế do Admin cao nhất cấp hoặc nâng quyền'
+            ) : (
+              <>Muốn có tài khoản Khách riêng? <Link to="/register" className="font-semibold text-blue-600 hover:underline">Đăng ký ngay</Link></>
             )}
           </p>
         </div>

@@ -84,7 +84,7 @@ function KpiCard({ icon: Icon, tone = 'blue', label, value, unit, subtitle, onCl
 }
 
 const DashboardPage = () => {
-  const { isAdmin, isManager } = useAuth();
+  const { isAdmin, isGuest } = useAuth();
   const { socket, connected } = useSocket();
   const { statusOf, hint } = useThresholds();
   const navigate = useNavigate();
@@ -103,7 +103,8 @@ const DashboardPage = () => {
 
   const selectedContainerRef = useRef(null);
   const allDevicesRef = useRef([]);
-  const isStaff = isAdmin() || isManager();
+  const adminOnly = isAdmin();
+  const canViewFleet = adminOnly || isGuest();
 
   useEffect(() => {
     selectedContainerRef.current = selectedContainer;
@@ -141,14 +142,14 @@ const DashboardPage = () => {
   // Load song song containers + telemetry mới nhất + lịch trình đang chạy
   useEffect(() => {
     let isMounted = true;
-    const staffRole = isAdmin() || isManager();
+    const fleetAccess = isAdmin() || isGuest();
 
     const fetchInitialData = async () => {
       try {
         let list = [];
         let allData = [];
 
-        if (staffRole) {
+        if (fleetAccess) {
           const [containersRes, allDataRes, tripsRes] = await Promise.all([
             api.get('/containers'),
             api.get('/device-data/all').catch(() => ({ data: { data: [] } })),
@@ -207,7 +208,7 @@ const DashboardPage = () => {
     return () => {
       isMounted = false;
     };
-  }, [isAdmin, isManager]);
+  }, [isAdmin, isGuest]);
 
   // Real-time Socket.IO
   useEffect(() => {
@@ -400,8 +401,10 @@ const DashboardPage = () => {
         <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300">
           <Truck className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            {isStaff
+            {adminOnly
               ? 'Hệ thống chưa có container nào — bạn có thể tạo mới tại mục Container; toàn bộ giao diện giám sát vẫn hiển thị ở chế độ chờ.'
+              : canViewFleet
+              ? 'Hệ thống hiện chưa có phương tiện nào trên đội xe — giao diện giám sát trực tuyến đang ở chế độ chờ.'
               : 'Bạn chưa được phân công phương tiện — giao diện trung tâm điều hành đang hiển thị ở chế độ chờ.'}
           </span>
         </div>
@@ -412,11 +415,11 @@ const DashboardPage = () => {
         <KpiCard
           icon={Truck}
           tone="blue"
-          label={isStaff ? 'Tổng phương tiện giám sát' : 'Phương tiện phụ trách'}
+          label={canViewFleet ? 'Tổng phương tiện giám sát' : 'Phương tiện phụ trách'}
           value={containers.length}
           unit="xe"
           subtitle={`${fleetStats.activeCount} hoạt động · ${fleetStats.maintenanceCount} bảo trì`}
-          onClick={isStaff ? () => navigate({ to: '/containers' }) : undefined}
+          onClick={adminOnly ? () => navigate({ to: '/containers' }) : undefined}
         />
 
         <KpiCard
@@ -430,7 +433,7 @@ const DashboardPage = () => {
               ? `${fleetStats.dangerCount} nguy hiểm · ${fleetStats.warningCount} cảnh báo`
               : `${fleetStats.okCount} xe trong ngưỡng an toàn`
           }
-          onClick={isStaff ? () => navigate({ to: '/alerts' }) : undefined}
+          onClick={adminOnly ? () => navigate({ to: '/alerts' }) : undefined}
         />
 
         <KpiCard
@@ -446,7 +449,7 @@ const DashboardPage = () => {
               ? 'Đang vận chuyển hàng nguy hiểm trên tuyến'
               : 'Chưa có chuyến hàng nào đang xuất bến'
           }
-          onClick={isStaff ? () => navigate({ to: '/schedule' }) : undefined}
+          onClick={adminOnly ? () => navigate({ to: '/schedule' }) : undefined}
         />
 
         <KpiCard
@@ -466,8 +469,8 @@ const DashboardPage = () => {
         />
       </div>
 
-      {/* ── TẦNG 2: THANH LỌC & CHUYỂN NHANH ĐỘI XE (Admin / Manager) ── */}
-      {isStaff && containers.length > 1 && (
+      {/* ── TẦNG 2: THANH LỌC & CHUYỂN NHANH ĐỘI XE (Admin & Khách xem trực tuyến) ── */}
+      {canViewFleet && containers.length > 1 && (
         <VehicleStrip
           containers={containers}
           allDevicesData={allDevicesData}
@@ -518,7 +521,7 @@ const DashboardPage = () => {
         connected={connected}
         lastUpdated={lastUpdated}
         activeTrip={activeSelectedTrip}
-        isStaff={isStaff}
+        isStaff={adminOnly}
         onNavigate={(to) => navigate({ to })}
       />
 

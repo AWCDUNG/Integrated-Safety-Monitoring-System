@@ -120,7 +120,8 @@ const AlertCard = memo(function AlertCard({ item, busyId, onAction }) {
 export default function AlertListScreen() {
   const { user } = useAuth();
   const { socket } = useSocket();
-  const isStaff = user?.role === 'Admin' || user?.role === 'Manager';
+  const isStaff = user?.role === 'Admin';
+  const isGuest = user?.role === 'Guest';
 
   const [alerts, setAlerts] = useState([]);
   const [summary, setSummary] = useState({ active: 0, critical: 0, acknowledged: 0, resolved: 0 });
@@ -174,6 +175,10 @@ export default function AlertListScreen() {
 
   const handleAction = useCallback(
     async (item, nextStatus) => {
+      if (isGuest) {
+        RNAlert.alert('Chế độ Chỉ xem', 'Tài khoản Khách không có quyền xử lý cảnh báo.');
+        return;
+      }
       setBusyId(item._id);
       try {
         await alertApi.updateStatus(item._id, { status: nextStatus });
@@ -184,7 +189,7 @@ export default function AlertListScreen() {
         setBusyId(null);
       }
     },
-    [loadAlerts]
+    [loadAlerts, isGuest]
   );
 
   const handleAckAll = async () => {

@@ -1,14 +1,8 @@
 // src/config/index.js
-import Constants from 'expo-constants';
-
 // Thứ tự ưu tiên:
-// 1. EXPO_PUBLIC_API_URL (đặt trong .env khi deploy hoặc dùng tunnel)
-// 2. Tự lấy IP máy đang chạy Expo (dev trong mạng LAN)
-// 3. IP cứng dự phòng
-const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
-const BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL ||
-  (devHost ? `http://${devHost}:3000` : 'http://192.168.0.101:3000');
+// 1. EXPO_PUBLIC_API_URL (đặt trong .env khi test LAN cục bộ)
+// 2. Tên miền đám mây AWS chính thức (HTTPS TLS 1.3)
+const BASE_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://project-container.duckdns.org').replace(/\/api\/?$/, '');
 
 export const CONFIG = {
   BASE_URL,

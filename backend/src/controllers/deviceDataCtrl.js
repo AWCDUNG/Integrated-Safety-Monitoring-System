@@ -88,7 +88,7 @@ function sanitize(body) {
 
 async function canAccessDevice(req, deviceId) {
   const role = req.user.roleName;
-  if (role === 'Admin' || role === 'Manager') return true;
+  if (role === 'Admin' || role === 'Guest') return true;
   if (role === 'Driver') {
     return !!(await Container.exists({ assignedDriver: req.user.id, deviceId }));
   }

@@ -5,13 +5,13 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
-  Truck, Mail, Lock, User, ArrowLeft, ArrowRight, RotateCw, CheckCircle2,
+  Compass, Mail, Lock, User, ArrowLeft, ArrowRight, RotateCw, CheckCircle2,
   AlertCircle, Check, Eye, EyeOff, Activity, ShieldCheck, BellRing, MapPinned,
 } from 'lucide-react';
 import api, { getErrorMessage } from '../../services/api';
 
-// Bảo mật: backend mặc định chỉ cho tự đăng ký Driver (Admin tạo tài khoản Manager/Admin)
-const DRIVER_ROLE = { key: 'Driver', label: 'Tài xế', desc: 'Theo dõi dữ liệu container được phân công' };
+// Bảo mật: người dùng mới tự đăng ký mặc định là Khách (Guest - Chỉ xem); chỉ Admin cao nhất mới nâng quyền Driver/Admin
+const GUEST_ROLE = { key: 'Guest', label: 'Khách (Chỉ xem)', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ' };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STEPS = ['Thông tin', 'Xác thực OTP'];
@@ -84,7 +84,7 @@ const Showcase = () => (
 
 const RegisterPage = () => {
   const [step, setStep] = useState(1);
-  const [form, setForm] = useState({ name: '', email: '', password: '', roleName: 'Driver' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', roleName: 'Guest' });
   const [otp, setOtp] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
@@ -96,7 +96,7 @@ const RegisterPage = () => {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const cleanEmail = form.email.trim().toLowerCase();
-  const role = DRIVER_ROLE;
+  const role = GUEST_ROLE;
   const strength = strengthOf(form.password);
 
   useEffect(() => {
@@ -230,14 +230,14 @@ const RegisterPage = () => {
 
           {step === 1 ? (
             <form onSubmit={requestOtp} className="mt-5 space-y-5">
-              {/* Vai trò mặc định: Driver */}
+              {/* Vai trò mặc định: Khách (Guest) */}
               <div className="flex items-center gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/70 px-4 py-3">
                 <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-blue-600 text-white">
-                  <Truck className="size-4" />
+                  <Compass className="size-4" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-800">Vai trò đăng ký: {role.label}</div>
-                  <div className="text-[11px] text-slate-500">Tài khoản Quản lý / Admin do quản trị viên cấp</div>
+                  <div className="text-[11px] text-slate-500">Quyền Tài xế / Admin cao nhất do Quản trị viên phê duyệt</div>
                 </div>
               </div>
 

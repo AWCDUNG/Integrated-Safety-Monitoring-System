@@ -478,3 +478,57 @@ describe('11. Kiểm tra tạo hội thoại Chat 1-1 bằng pairKey & chống n
     assert.equal(badRes.statusCode, 400);
   });
 });
+
+describe('12. Kiểm tra mô hình 3 vai trò mới (Admin / Driver / Guest) & 1-click Khách (authCtrl.js)', () => {
+  const { ROLES, DEMO_GUEST_EMAIL } = require('../src/scripts/seedRoles');
+  const Role = require('../src/models/role');
+  const User = require('../src/models/user');
+  const authCtrl = require('../src/controllers/authCtrl');
+
+  it('Danh mục Role chuẩn hóa đúng 3 vai trò Admin, Driver, Guest (không còn Manager)', () => {
+    const names = ROLES.map((r) => r.name);
+    assert.deepEqual(names, ['Admin', 'Driver', 'Guest']);
+    assert.equal(DEMO_GUEST_EMAIL, 'guest@container.local');
+  });
+
+  it('guestLogin cấp JWT hợp lệ cho Khách tham quan và chặn đổi mật khẩu tài khoản Khách dùng chung', async () => {
+    const origRoleFind = Role.findOne;
+    const origUserFind = User.findOne;
+    const origUserFindById = User.findById;
+    const savedSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'unit_test_secret_key_with_at_least_32_characters_long';
+
+    const roleId = '507f1f77bcf86cd799439055';
+    const guestId = '507f1f77bcf86cd799439066';
+
+    Role.findOne = () => ({ select: () => ({ lean: async () => ({ _id: roleId, name: 'Guest' }) }) });
+    User.findOne = () => ({
+      lean: async () => ({ _id: guestId, name: 'Khách tham quan', email: DEMO_GUEST_EMAIL, isActive: true }),
+    });
+    User.findById = () => ({
+      select: async () => ({ _id: guestId, email: DEMO_GUEST_EMAIL, isActive: true, password: 'x' }),
+    });
+
+    try {
+      const loginRes = createMockRes();
+      await authCtrl.guestLogin({}, loginRes);
+      assert.equal(loginRes.statusCode, 200);
+      assert.equal(loginRes.body.user.role, 'Guest');
+      assert.equal(loginRes.body.user.isDemoGuest, true);
+      assert.ok(typeof loginRes.body.token === 'string' && loginRes.body.token.length > 20);
+
+      const pwRes = createMockRes();
+      await authCtrl.changePassword(
+        { user: { id: guestId }, body: { currentPassword: 'OldPassword123', newPassword: 'NewPassword456' } },
+        pwRes
+      );
+      assert.equal(pwRes.statusCode, 403);
+    } finally {
+      Role.findOne = origRoleFind;
+      User.findOne = origUserFind;
+      User.findById = origUserFindById;
+      if (savedSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = savedSecret;
+    }
+  });
+});

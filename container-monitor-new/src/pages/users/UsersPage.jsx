@@ -14,18 +14,24 @@ import StatusBadge from '../../components/ui/StatusBadge';
 
 const ROLE_TABS = [
   { key: 'all', label: 'Tất cả' },
-  { key: 'Admin', label: 'Admin' },
-  { key: 'Manager', label: 'Quản lý (Manager)' },
+  { key: 'Admin', label: 'Admin cao nhất' },
   { key: 'Driver', label: 'Tài xế (Driver)' },
+  { key: 'Guest', label: 'Khách (Guest)' },
 ];
 
 const ROLE_BADGE = {
   Admin: 'bg-purple-50 text-purple-700 border-purple-200',
-  Manager: 'bg-blue-50 text-blue-700 border-blue-200',
   Driver: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Guest: 'bg-blue-50 text-blue-700 border-blue-200',
 };
 
-const EMPTY_CREATE = { name: '', email: '', password: '', roleName: 'Manager', isActive: true };
+const ROLE_NAME_LABEL = {
+  Admin: 'Admin cao nhất',
+  Driver: 'Tài xế (Driver)',
+  Guest: 'Khách (Chỉ xem)',
+};
+
+const EMPTY_CREATE = { name: '', email: '', password: '', roleName: 'Driver', isActive: true };
 
 const UsersPage = () => {
   const { user: currentUser } = useAuth();
@@ -74,9 +80,9 @@ const UsersPage = () => {
 
   const stats = useMemo(() => ({
     total: users.length,
-    staff: users.filter((u) => u.roleName === 'Admin' || u.roleName === 'Manager').length,
+    admins: users.filter((u) => u.roleName === 'Admin').length,
     drivers: users.filter((u) => u.roleName === 'Driver').length,
-    active: users.filter((u) => u.isActive).length,
+    guests: users.filter((u) => u.roleName === 'Guest').length,
   }), [users]);
 
   const filtered = useMemo(() => {
@@ -175,7 +181,7 @@ const UsersPage = () => {
 
   return (
     <div className="space-y-5">
-      <PageHeader icon={<Users />} title="Quản lý Người dùng" description="Cấp tài khoản Quản lý / Tài xế, phân quyền RBAC và khóa tài khoản">
+      <PageHeader icon={<Users />} title="Quản lý Người dùng" description="Phân quyền 3 cấp độ: Admin cao nhất · Tài xế (Driver) · Khách (Guest - Chỉ xem)">
         <button
           onClick={() => { setCreateForm(EMPTY_CREATE); setCreateOpen(true); }}
           className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
@@ -190,17 +196,17 @@ const UsersPage = () => {
           <div className="text-xs font-semibold text-slate-500">TỔNG TÀI KHOẢN</div>
           <div className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</div>
         </div>
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-blue-700">ADMIN / QUẢN LÝ</div>
-          <div className="mt-1 text-2xl font-bold text-blue-800">{stats.staff}</div>
+        <div className="rounded-2xl border border-purple-200 bg-purple-50/40 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-purple-700">ADMIN CAO NHẤT</div>
+          <div className="mt-1 text-2xl font-bold text-purple-800">{stats.admins}</div>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-emerald-700">TÀI XẾ</div>
+          <div className="text-xs font-semibold text-emerald-700">TÀI XẾ (DRIVER)</div>
           <div className="mt-1 text-2xl font-bold text-emerald-800">{stats.drivers}</div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">ĐANG HOẠT ĐỘNG</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{stats.active} / {stats.total}</div>
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-blue-700">KHÁCH (GUEST)</div>
+          <div className="mt-1 text-2xl font-bold text-blue-800">{stats.guests}</div>
         </div>
       </div>
 
@@ -266,7 +272,7 @@ const UsersPage = () => {
                     </td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${ROLE_BADGE[u.roleName] || 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                        <ShieldCheck className="size-3" /> {u.roleName}
+                        <ShieldCheck className="size-3" /> {ROLE_NAME_LABEL[u.roleName] || u.roleName}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
@@ -375,9 +381,9 @@ const UsersPage = () => {
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Vai trò *</label>
               <select value={createForm.roleName} onChange={(e) => setCreateForm((f) => ({ ...f, roleName: e.target.value }))} className={inputCls}>
-                <option value="Manager">Quản lý (Manager)</option>
                 <option value="Driver">Tài xế (Driver)</option>
-                <option value="Admin">Quản trị viên (Admin)</option>
+                <option value="Guest">Khách tham quan (Guest - Chỉ xem)</option>
+                <option value="Admin">Quản trị viên cao nhất (Admin)</option>
               </select>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -408,11 +414,11 @@ const UsersPage = () => {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Vai trò</label>
-              <select value={editForm.roleName} disabled={String(editUser._id) === String(myId)}
+              <select value={editForm.roleName} disabled={String(editUser._id) === String(myId) || editUser.email === 'guest@container.local'}
                 onChange={(e) => setEditForm((f) => ({ ...f, roleName: e.target.value }))} className={`${inputCls} disabled:opacity-60`}>
-                <option value="Admin">Admin</option>
-                <option value="Manager">Manager</option>
-                <option value="Driver">Driver</option>
+                <option value="Guest">Khách tham quan (Guest - Chỉ xem)</option>
+                <option value="Driver">Tài xế (Driver)</option>
+                <option value="Admin">Quản trị viên cao nhất (Admin)</option>
               </select>
             </div>
             <label className="flex items-center gap-2 text-sm text-slate-700">

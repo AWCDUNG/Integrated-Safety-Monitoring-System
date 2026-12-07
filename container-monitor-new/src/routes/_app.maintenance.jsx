@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createRoutePage } from "@/components/RoutePage";
 
-const Page = createRoutePage(() => import("@/pages/maintenance/MaintenancePage.jsx"), ["Admin", "Manager"]);
+const Page = createRoutePage(() => import("@/pages/maintenance/MaintenancePage.jsx"), ["Admin"]);
 
 export const Route = createFileRoute("/_app/maintenance")({
   head: () => ({

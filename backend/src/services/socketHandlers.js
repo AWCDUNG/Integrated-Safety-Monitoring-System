@@ -10,7 +10,7 @@ const Container = require('../models/container');
 
 const MAX_TEXT_LENGTH = 5000;
 const MESSAGE_TYPES = ['text', 'image', 'file'];
-const STAFF_ROLES = ['Admin', 'Manager'];
+const FLEET_VIEW_ROLES = ['Admin', 'Guest'];
 
 // userId -> Set<socketId>
 const onlineUsers = new Map();
@@ -85,7 +85,7 @@ const onConnection = (io) => async (socket) => {
 
   // ===== Room dữ liệu thiết bị =====
   try {
-    if (STAFF_ROLES.includes(socket.roleName)) {
+    if (FLEET_VIEW_ROLES.includes(socket.roleName)) {
       socket.join('devices:all');
     } else if (socket.roleName === 'Driver') {
       const c = await Container.findOne({ assignedDriver: userId }).select('deviceId').lean();

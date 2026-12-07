@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createRoutePage } from "@/components/RoutePage";
 
-const Page = createRoutePage(() => import("@/pages/schedule/SchedulePage.jsx"), ["Admin", "Manager", "Driver"]);
+const Page = createRoutePage(() => import("@/pages/schedule/SchedulePage.jsx"), ["Admin"]);
 
 export const Route = createFileRoute("/_app/schedule")({
   head: () => ({

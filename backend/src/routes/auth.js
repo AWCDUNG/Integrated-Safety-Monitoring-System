@@ -9,6 +9,7 @@ const { loginLimiter, otpLimiter, registerLimiter } = require('../middlewares/ra
 router.post('/otp', otpLimiter, authCtrl.requestOTP);          // 3 lần / 10 phút
 router.post('/register', registerLimiter, authCtrl.register);   // 3 lần / 30 phút
 router.post('/login', loginLimiter, authCtrl.login);            // 5 lần thất bại / 15 phút
+router.post('/guest', loginLimiter, authCtrl.guestLogin);       // 1-click Khách trải nghiệm nhanh
 router.post('/forgot-password', otpLimiter, authCtrl.requestResetOTP);
 router.post('/reset-password', otpLimiter, authCtrl.resetPassword);
 

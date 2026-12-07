@@ -5,6 +5,9 @@ export const authApi = {
   // POST /api/auth/login → { message, token, user: { id, name, email, role } }
   login: (email, password) => client.post('/auth/login', { email, password }),
 
+  // POST /api/auth/guest → 1-click chế độ Khách (Chỉ xem)
+  guestLogin: () => client.post('/auth/guest'),
+
   // GET /api/auth/me → { status, data: { id, name, email, role, isActive, driverProfile, assignedContainer, createdAt } }
   getMe: () => client.get('/auth/me'),
 

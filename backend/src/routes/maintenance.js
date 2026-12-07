@@ -4,13 +4,11 @@ const router = express.Router();
 const maintenanceCtrl = require('../controllers/maintenanceCtrl');
 const { verifyToken, checkRole } = require('../middlewares/auth');
 
-const STAFF = ['Admin', 'Manager'];
+router.use(verifyToken, checkRole(['Admin']));
 
-router.use(verifyToken);
-
-router.get('/', checkRole(STAFF), maintenanceCtrl.getMaintenances);
-router.post('/', checkRole(STAFF), maintenanceCtrl.createMaintenance);
-router.patch('/:id', checkRole(STAFF), maintenanceCtrl.updateMaintenance);
-router.delete('/:id', checkRole(['Admin']), maintenanceCtrl.deleteMaintenance);
+router.get('/', maintenanceCtrl.getMaintenances);
+router.post('/', maintenanceCtrl.createMaintenance);
+router.patch('/:id', maintenanceCtrl.updateMaintenance);
+router.delete('/:id', maintenanceCtrl.deleteMaintenance);
 
 module.exports = router;

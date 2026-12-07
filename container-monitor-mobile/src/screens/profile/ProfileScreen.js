@@ -20,7 +20,7 @@ import { CONFIG } from '../../config';
 import { profileStyles as styles } from '../../styles/profileStyles';
 import { COLORS } from '../../styles/common';
 
-const ROLE_LABEL = { Admin: 'Quản trị viên', Manager: 'Quản lý', Driver: 'Tài xế' };
+const ROLE_LABEL = { Admin: 'Admin cao nhất', Driver: 'Tài xế', Guest: 'Khách (Chỉ xem)' };
 const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('vi-VN') : '—');
 

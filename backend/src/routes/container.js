@@ -14,12 +14,13 @@ router.use(verifyToken);
 router.get('/my', containerCtrl.getMyContainer);
 
 // ==========================================
-// ROUTE CHO ADMIN / MANAGER
+// ROUTE ĐỌC DANH SÁCH XE (Admin toàn quyền + Guest chỉ xem bản đồ/cảm biến)
 // ==========================================
-// Danh sách tất cả container (Admin + Manager)
-router.get('/', checkRole(['Admin', 'Manager']), containerCtrl.getAllContainers);
+router.get('/', checkRole(['Admin', 'Guest']), containerCtrl.getAllContainers);
 
-// Danh sách tài xế chưa được gán (Admin)
+// ==========================================
+// ROUTE QUẢN TRỊ ĐỘC QUYỀN ADMIN CAO NHẤT
+// ==========================================
 router.get('/unassigned-drivers', checkRole(['Admin']), containerCtrl.getUnassignedDrivers);
 
 // Tạo / cập nhật / xóa container (Admin)

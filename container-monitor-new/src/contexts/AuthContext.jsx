@@ -64,6 +64,15 @@ export const AuthProvider = ({ children }) => {
     return response.data;
   }, []);
 
+  const loginAsGuest = useCallback(async () => {
+    const response = await api.post("/auth/guest");
+    const { token, user: nextUser } = response.data;
+    window.localStorage.setItem("token", token);
+    window.localStorage.setItem("user", JSON.stringify(nextUser));
+    setUser(nextUser);
+    return response.data;
+  }, []);
+
   const logout = useCallback(() => {
     clearSession();
     setUser(null);
@@ -73,12 +82,13 @@ export const AuthProvider = ({ children }) => {
     user,
     loading,
     login,
+    loginAsGuest,
     logout,
     isAuthenticated: Boolean(user),
     isAdmin: () => user?.role === "Admin",
-    isManager: () => user?.role === "Manager",
     isDriver: () => user?.role === "Driver",
-  }), [user, loading, login, logout]);
+    isGuest: () => user?.role === "Guest",
+  }), [user, loading, login, loginAsGuest, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
