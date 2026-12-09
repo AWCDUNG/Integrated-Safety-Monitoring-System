@@ -11,8 +11,8 @@ import api, { getErrorMessage } from '../../services/api';
 import toast from 'react-hot-toast';
 
 const ROLES = [
-  { key: 'Guest', label: 'Khách', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ (Chỉ đọc)', icon: Compass },
   { key: 'Driver', label: 'Tài xế', desc: 'Theo dõi phương tiện & chuyến hàng được phân công', icon: Truck },
+  { key: 'Guest', label: 'Khách', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ (Chỉ đọc)', icon: Compass },
   { key: 'Admin', label: 'Admin', desc: 'Quản trị viên cao nhất — Toàn quyền điều hành hệ thống', icon: ShieldCheck },
 ];
 
@@ -113,8 +113,14 @@ const Showcase = () => (
   </section>
 );
 
+const getInitialLoginRole = () => {
+  if (typeof window === 'undefined') return 'Driver';
+  const q = new URLSearchParams(window.location.search).get('role');
+  return ROLES.some((r) => r.key === q) ? q : 'Driver';
+};
+
 const LoginPage = () => {
-  const [role, setRole] = useState('Guest');
+  const [role, setRole] = useState(getInitialLoginRole);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -364,10 +370,17 @@ const LoginPage = () => {
           <p className="mt-6 text-center text-sm text-slate-500">
             {role === 'Admin' ? (
               'Admin cao nhất dùng tài khoản quản trị hệ thống'
-            ) : role === 'Driver' ? (
-              'Tài khoản Tài xế do Admin cao nhất cấp hoặc nâng quyền'
             ) : (
-              <>Muốn có tài khoản Khách riêng? <Link to="/register" className="font-semibold text-blue-600 hover:underline">Đăng ký ngay</Link></>
+              <>
+                Chưa có tài khoản {role === 'Driver' ? 'Tài xế' : 'Khách'}?{' '}
+                <Link
+                  to="/register"
+                  search={{ role }}
+                  className="font-semibold text-blue-600 hover:underline"
+                >
+                  Đăng ký ngay
+                </Link>
+              </>
             )}
           </p>
         </div>

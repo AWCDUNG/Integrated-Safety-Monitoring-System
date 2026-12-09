@@ -16,9 +16,9 @@ const BCRYPT_COST = 12;
 const OTP_TTL = 300;      // 5 phút
 const MAX_OTP_TRIES = 5;
 
-// ★ BẢO MẬT: Mặc định người dùng tự đăng ký là Khách (Guest - Chỉ xem).
-// Chỉ Admin cao nhất mới được quyền nâng cấp tài khoản lên Tài xế (Driver) hoặc Admin.
-const REGISTERABLE_ROLES = (process.env.REGISTERABLE_ROLES || 'Guest')
+// ★ BẢO MẬT: Cho phép người dùng tự đăng ký làm Tài xế (Driver) hoặc Khách (Guest - Chỉ xem).
+// Riêng vai trò Admin cao nhất khóa chặt, chỉ Admin hiện tại mới có quyền cấp.
+const REGISTERABLE_ROLES = (process.env.REGISTERABLE_ROLES || 'Driver,Guest')
   .split(',').map(s => s.trim()).filter(Boolean);
 
 const DEMO_GUEST_EMAIL = 'guest@container.local';
@@ -105,7 +105,7 @@ exports.register = async (req, res) => {
       return fail(res, 400, 'Thông tin đăng ký không hợp lệ (mật khẩu 8–72 ký tự)!');
     }
 
-    const selectedRoleName = roleName || 'Guest';
+    const selectedRoleName = roleName || 'Driver';
 
     if (!REGISTERABLE_ROLES.includes(selectedRoleName)) {
       return fail(res, 403,

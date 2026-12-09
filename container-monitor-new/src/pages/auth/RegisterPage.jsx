@@ -5,13 +5,16 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
-  Compass, Mail, Lock, User, ArrowLeft, ArrowRight, RotateCw, CheckCircle2,
+  Compass, Truck, Mail, Lock, User, ArrowLeft, ArrowRight, RotateCw, CheckCircle2,
   AlertCircle, Check, Eye, EyeOff, Activity, ShieldCheck, BellRing, MapPinned,
 } from 'lucide-react';
 import api, { getErrorMessage } from '../../services/api';
 
-// Bảo mật: người dùng mới tự đăng ký mặc định là Khách (Guest - Chỉ xem); chỉ Admin cao nhất mới nâng quyền Driver/Admin
-const GUEST_ROLE = { key: 'Guest', label: 'Khách (Chỉ xem)', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ' };
+// Bảo mật: cho phép tự đăng ký Tài xế (Driver) hoặc Khách (Guest - Chỉ xem); khóa riêng vai trò Admin cao nhất
+const REGISTER_ROLES = [
+  { key: 'Driver', label: 'Tài xế', desc: 'Theo dõi phương tiện & chuyến hàng được phân công', icon: Truck },
+  { key: 'Guest', label: 'Khách (Chỉ xem)', desc: 'Xem trực tuyến bản đồ, cảm biến & nhắn tin hỗ trợ', icon: Compass },
+];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STEPS = ['Thông tin', 'Xác thực OTP'];
@@ -82,9 +85,20 @@ const Showcase = () => (
   </section>
 );
 
+const getInitialRegisterRole = () => {
+  if (typeof window === 'undefined') return 'Driver';
+  const q = new URLSearchParams(window.location.search).get('role');
+  return q === 'Guest' ? 'Guest' : 'Driver';
+};
+
 const RegisterPage = () => {
   const [step, setStep] = useState(1);
-  const [form, setForm] = useState({ name: '', email: '', password: '', roleName: 'Guest' });
+  const [form, setForm] = useState(() => ({
+    name: '',
+    email: '',
+    password: '',
+    roleName: getInitialRegisterRole(),
+  }));
   const [otp, setOtp] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
@@ -96,7 +110,8 @@ const RegisterPage = () => {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const cleanEmail = form.email.trim().toLowerCase();
-  const role = GUEST_ROLE;
+  const role = REGISTER_ROLES.find((r) => r.key === form.roleName) || REGISTER_ROLES[0];
+  const roleIndex = REGISTER_ROLES.findIndex((r) => r.key === role.key);
   const strength = strengthOf(form.password);
 
   useEffect(() => {
@@ -107,9 +122,9 @@ const RegisterPage = () => {
 
   useEffect(() => {
     if (!done) return;
-    const t = setTimeout(() => navigate({ to: '/login' }), 1500);
+    const t = setTimeout(() => navigate({ to: '/login', search: { role: form.roleName } }), 1500);
     return () => clearTimeout(t);
-  }, [done, navigate]);
+  }, [done, navigate, form.roleName]);
 
   const validate = () => {
     if (!form.name.trim()) return 'Vui lòng nhập họ tên';
@@ -230,15 +245,35 @@ const RegisterPage = () => {
 
           {step === 1 ? (
             <form onSubmit={requestOtp} className="mt-5 space-y-5">
-              {/* Vai trò mặc định: Khách (Guest) */}
-              <div className="flex items-center gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/70 px-4 py-3">
-                <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-blue-600 text-white">
-                  <Compass className="size-4" />
+              {/* Chọn vai trò đăng ký: Tài xế (Driver) hoặc Khách (Guest) */}
+              <div>
+                <span className="mb-2 block text-sm font-medium text-slate-700">Đăng ký với vai trò</span>
+                <div className="relative grid grid-cols-2 rounded-2xl bg-slate-100 p-1" role="radiogroup" aria-label="Vai trò đăng ký">
+                  <span
+                    aria-hidden
+                    className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-xl bg-white shadow-md shadow-slate-300/50 transition-transform duration-300 ease-out"
+                    style={{ transform: `translateX(${roleIndex * 100}%)` }}
+                  />
+                  {REGISTER_ROLES.map(({ key, label, icon: Icon }) => {
+                    const active = form.roleName === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setForm((f) => ({ ...f, roleName: key }))}
+                        className={`relative z-10 flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition-colors ${
+                          active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        <Icon className="size-4" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-800">Vai trò đăng ký: {role.label}</div>
-                  <div className="text-[11px] text-slate-500">Quyền Tài xế / Admin cao nhất do Quản trị viên phê duyệt</div>
-                </div>
+                <p className="mt-2 text-xs text-slate-400">{role.desc} · Riêng quyền Admin do hệ thống cấp.</p>
               </div>
 
               <div>

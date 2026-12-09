@@ -531,4 +531,30 @@ describe('12. Kiểm tra mô hình 3 vai trò mới (Admin / Driver / Guest) & 1
       else process.env.JWT_SECRET = savedSecret;
     }
   });
+
+  it('register cho phép tự đăng ký cả Tài xế (Driver) lẫn Khách (Guest) nhưng chặn Admin (403)', async () => {
+    const origUserExists = User.exists;
+    User.exists = async () => ({ _id: '507f1f77bcf86cd799439088' });
+    try {
+      const adminTry = createMockRes();
+      await authCtrl.register(
+        { body: { name: 'Hacker', email: 'h@test.com', password: 'Password123', otp: '12345678', roleName: 'Admin' } },
+        adminTry
+      );
+      assert.equal(adminTry.statusCode, 403);
+
+      // Driver và Guest không bị chặn 403 ở bước kiểm tra REGISTERABLE_ROLES (đi tiếp tới kiểm tra trùng email -> 400)
+      for (const allowedRole of ['Driver', 'Guest']) {
+        const res = createMockRes();
+        await authCtrl.register(
+          { body: { name: 'User', email: 'u@test.com', password: 'Password123', otp: '12345678', roleName: allowedRole } },
+          res
+        );
+        assert.equal(res.statusCode, 400);
+        assert.match(res.body.message, /Email này đã được sử dụng/);
+      }
+    } finally {
+      User.exists = origUserExists;
+    }
+  });
 });
