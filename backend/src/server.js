@@ -8,9 +8,12 @@ const compression = require('compression');
 const mongoose = require('mongoose');
 
 const connectDB = require('./config/db');
-const { connectRedis, getClient, isReady } = require('./config/redis');
+const { connectRedis, getClient, isReady, attachSocketRedisAdapter } = require('./config/redis');
 const { apiLimiter } = require('./middlewares/rateLimiter');
-const { setupSocket } = require('./services/socketHandlers');
+const { verifyMetricsAccess } = require('./middlewares/metricsAuth');
+const { setupSocket, getOnlineUserIds, cleanupInstancePresence } = require('./services/socketHandlers');
+const { createModuleLogger, httpLoggerMiddleware } = require('./utils/logger');
+const { recordHttpRequest, setStatusProviders, renderMetrics, getContentType } = require('./services/metrics');
 
 const authRoutes = require('./routes/auth');
 const containerRoutes = require('./routes/container');
@@ -25,6 +28,7 @@ const reportRoutes = require('./routes/report');
 const uploadRoutes = require('./routes/upload');
 const { serveFile } = require('./controllers/uploadCtrl');
 
+const log = createModuleLogger('server');
 const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
@@ -42,7 +46,7 @@ const allowLan = !isProd || process.env.ALLOW_LAN_ORIGINS === 'true';
 const LAN_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/;
 
 if (isProd && configuredOrigins.includes('*')) {
-  console.warn('[CORS] ⚠️ FRONTEND_URL=* trên production — mọi origin đều được phép');
+  log.warn('cors_wildcard_in_production');
 }
 
 const isCorsOriginAllowed = (origin, callback) => {
@@ -56,7 +60,7 @@ app.use(helmet());
 app.use(cors({ origin: isCorsOriginAllowed, credentials: true }));
 
 // ==========================================
-// 2. Socket.IO
+// 2. Socket.IO + Observability Status Providers
 // ==========================================
 const io = new Server(server, {
   cors: { origin: isCorsOriginAllowed, methods: ['GET', 'POST'], credentials: true },
@@ -69,25 +73,24 @@ const io = new Server(server, {
 });
 
 app.set('io', io);
-
-// ★ Socket.IO handlers đã được tách ra services/socketHandlers.js
 setupSocket(io);
 
+setStatusProviders({
+  getMongoUp: () => mongoose.connection.readyState === 1,
+  getRedisUp: isReady,
+  getOnlineUsersCount: async () => (await getOnlineUserIds()).size,
+});
+
 // ==========================================
-// 3. Middleware cơ bản
+// 3. Middleware cơ bản + Structured Logging & HTTP Metrics
 // ==========================================
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-
-app.use((req, res, next) => {
-  if (req.method === 'POST' && req.originalUrl.includes('/device-data')) return next();
-  console.log(`[${new Date().toLocaleTimeString('vi-VN')}] ${req.method} ${req.originalUrl}`);
-  next();
-});
+app.use(httpLoggerMiddleware({ onFinish: recordHttpRequest }));
 
 // ==========================================
-// 4. Routes
+// 4. Routes (Health, Prometheus Metrics & API)
 // ==========================================
 app.get('/api/health', (req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
@@ -99,6 +102,20 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+const metricsHandler = async (req, res, next) => {
+  try {
+    const body = await renderMetrics();
+    res.setHeader('Content-Type', getContentType());
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
+app.get('/metrics', verifyMetricsAccess, metricsHandler);
+app.get('/api/metrics', verifyMetricsAccess, metricsHandler);
 
 app.use('/api/auth', apiLimiter, authRoutes);
 app.use('/api/containers', apiLimiter, containerRoutes);
@@ -130,7 +147,8 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error('[Global Error]', err.stack || err.message);
+  const errLogger = req.log || log;
+  errLogger.error({ err, path: req.originalUrl, method: req.method }, 'unhandled_express_error');
   const status = err.status || err.statusCode || 500;
   res.status(status).json({
     status: 'error',
@@ -141,29 +159,34 @@ app.use((err, req, res, next) => {
 // ==========================================
 // 6. Khởi động + tắt êm
 // ==========================================
+let redisAdapterSub = null;
+
 const start = async () => {
   try {
     await connectDB();
     const { seedRolesAndAdmin } = require('./scripts/seedRoles');
     await seedRolesAndAdmin();
   } catch (err) {
-    console.error('[MongoDB] ❌ Không kết nối được:', err.message);
+    log.error({ err }, 'mongodb_startup_failed');
     process.exit(1);
   }
 
   try {
     await connectRedis();
+    redisAdapterSub = await attachSocketRedisAdapter(io);
   } catch (err) {
-    console.warn('[Redis] ⚠️ Không kết nối được — chạy không cache:', err.message);
+    log.warn({ err: err.message }, 'redis_startup_fallback');
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n=========================================`);
-    console.log(`  CONTAINER MONITORING BACKEND`);
-    console.log(`  Server:  http://localhost:${PORT}`);
-    console.log(`  Socket:  ✅ Socket.IO (JWT auth + device rooms)`);
-    console.log(`  Mode:    ${isProd ? 'production' : 'development'}`);
-    console.log(`=========================================\n`);
+    log.info(
+      {
+        port: Number(PORT),
+        mode: isProd ? 'production' : 'development',
+        redisAdapter: !!redisAdapterSub,
+      },
+      'backend_server_started'
+    );
   });
 };
 
@@ -171,13 +194,17 @@ let shuttingDown = false;
 const shutdown = async (signal) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`\n[${signal}] Đang tắt server an toàn...`);
+  log.info({ signal }, 'server_shutting_down');
   const force = setTimeout(() => process.exit(1), 10000);
   force.unref();
 
   try {
+    await cleanupInstancePresence().catch(() => {});
     await new Promise((resolve) => io.close(resolve));
     await new Promise((resolve) => server.close(resolve));
+    if (redisAdapterSub) {
+      await redisAdapterSub.quit().catch(() => {});
+    }
     const redisClient = getClient();
     if (redisClient && isReady()) {
       await redisClient.quit().catch(() => {});
@@ -187,16 +214,16 @@ const shutdown = async (signal) => {
     }
     process.exit(0);
   } catch (err) {
-    console.error('[shutdown]', err.message);
+    log.error({ err }, 'server_shutdown_error');
     process.exit(1);
   }
 };
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason));
+process.on('unhandledRejection', (reason) => log.error({ reason }, 'unhandled_rejection'));
 process.on('uncaughtException', (err) => {
-  console.error('[uncaughtException]', err);
+  log.fatal({ err }, 'uncaught_exception');
   shutdown('uncaughtException');
 });
 

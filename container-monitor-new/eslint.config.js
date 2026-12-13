@@ -31,4 +31,13 @@ export default [
       'no-unused-vars': 'off', // Bỏ qua warning tạm thời nếu có unused vars
     },
   },
+  {
+    files: ['tests/**/*.test.js'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+      },
+    },
+  },
 ]

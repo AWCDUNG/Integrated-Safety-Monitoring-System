@@ -7,12 +7,10 @@ const { VALID_HAZARD_CLASSES, VALID_TRIP_STATUSES } = require('../models/trip');
 const Container = require('../models/container');
 const User = require('../models/user');
 const { isObjectId, isString, toInt, toDate } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[tripCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('tripCtrl');
 
 const toNumOrNull = (v) => {
   if (v === undefined || v === null || v === '') return null;

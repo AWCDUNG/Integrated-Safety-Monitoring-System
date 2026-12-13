@@ -2,17 +2,20 @@
 // ★ Tối ưu hiệu suất: Connection Pool + Keep-Alive + Timeouts
 // Connection Pool + Keep-Alive + Timeouts (tương thích MongoDB Atlas)
 const mongoose = require('mongoose');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('mongodb');
 
 const connectDB = async () => {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
-    console.error('[MongoDB] MONGODB_URI chưa được thiết lập!');
+    log.error('MONGODB_URI_MISSING');
     process.exit(1);
   }
 
-  mongoose.connection.on('disconnected', () => console.warn('[MongoDB] 🔌 Mất kết nối'));
-  mongoose.connection.on('reconnected', () => console.log('[MongoDB] 🔄 Đã kết nối lại'));
-  mongoose.connection.on('error', (err) => console.error('[MongoDB] ❌', err.message));
+  mongoose.connection.on('disconnected', () => log.warn('mongodb_disconnected'));
+  mongoose.connection.on('reconnected', () => log.info('mongodb_reconnected'));
+  mongoose.connection.on('error', (err) => log.error({ err: err.message }, 'mongodb_error'));
 
   try {
     const conn = await mongoose.connect(uri, {
@@ -22,9 +25,9 @@ const connectDB = async () => {
       connectTimeoutMS: 15000,
       serverSelectionTimeoutMS: 15000,
     });
-    console.log(`[MongoDB] ✅ ${conn.connection.host}/${conn.connection.name}`);
+    log.info({ host: conn.connection.host, database: conn.connection.name }, 'mongodb_connected');
   } catch (error) {
-    console.error(`[MongoDB] ❌ ${error.message}`);
+    log.error({ err: error }, 'mongodb_connect_failed');
     process.exit(1);
   }
 };

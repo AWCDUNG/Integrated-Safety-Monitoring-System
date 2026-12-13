@@ -2,6 +2,9 @@ const Role = require('../models/role');
 const User = require('../models/user');
 const { redisGet, redisSet, redisDel } = require('../config/redis');
 const { verifyJwt } = require('../utils/jwt');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('authMiddleware');
 
 const STATE_TTL = 60;  // giây: khóa user / đổi role có hiệu lực trong tối đa 60s
 const ROLE_TTL = 300;
@@ -63,7 +66,7 @@ const verifyToken = async (req, res, next) => {
     // Role lấy từ DB (không tin role cũ trong token)
     req.user = { ...decoded, role: state.r };
   } catch (err) {
-    console.error('[authMiddleware - verifyToken]', err);
+    log.error({ err }, 'verify_token_error');
     return res.status(500).json({ message: 'Lỗi hệ thống khi xác thực.' });
   }
   next();
@@ -85,7 +88,7 @@ const checkRole = (allowedRoles) => async (req, res, next) => {
     req.user.roleName = roleName;
     next();
   } catch (error) {
-    console.error('[authMiddleware - checkRole]', error);
+    log.error({ err: error }, 'check_role_error');
     res.status(500).json({ message: 'Lỗi hệ thống khi kiểm tra quyền truy cập.' });
   }
 };

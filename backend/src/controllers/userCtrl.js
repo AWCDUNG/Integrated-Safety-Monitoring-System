@@ -6,19 +6,17 @@ const Role = require('../models/role');
 const Container = require('../models/container');
 const Alert = require('../models/alert');
 const { invalidateUserState } = require('../middlewares/auth');
-const { onlineUsers } = require('../services/socketHandlers');
+const { getOnlineUserIds, isUserOnline } = require('../services/socketHandlers');
 const { redisDel } = require('../config/redis');
 const { isObjectId, isString, isEmail, normEmail, toDate } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const BCRYPT_COST = 12;
 const VALID_ROLES = ['Admin', 'Driver', 'Guest'];
 const DEMO_GUEST_EMAIL = 'guest@container.local';
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[userCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('userCtrl');
 
 function cleanDriverProfile(raw = {}, existing = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -78,13 +76,16 @@ exports.getAllUsers = async (req, res) => {
         .lean(),
     ]);
 
-    const byDriver = new Map(assignedContainers.map((c) => [String(c.assignedDriver), c]));
+    const [onlineSet, byDriver] = [
+      await getOnlineUserIds(),
+      new Map(assignedContainers.map((c) => [String(c.assignedDriver), c])),
+    ];
     const data = users.map((u) => {
       const uid = String(u._id);
       return {
         ...u,
         roleName: u.role?.name || 'Unknown',
-        isOnline: onlineUsers.has(uid),
+        isOnline: onlineSet.has(uid),
         assignedContainer: byDriver.get(uid) || null,
       };
     });
@@ -214,7 +215,7 @@ exports.updateUser = async (req, res) => {
 
     const updated = await User.findById(id).populate('role', 'name description').lean();
     updated.roleName = updated.role?.name || 'Unknown';
-    updated.isOnline = onlineUsers.has(String(id));
+    updated.isOnline = await isUserOnline(id);
 
     res.json({
       status: 'success',
@@ -305,6 +306,7 @@ exports.getDrivers = async (req, res) => {
       alertStatsByDev = new Map(agg.map((r) => [r._id, r]));
     }
 
+    const onlineSet = await getOnlineUserIds();
     const data = drivers.map((d) => {
       const uid = String(d._id);
       const c = containerByDriver.get(uid) || null;
@@ -316,7 +318,7 @@ exports.getDrivers = async (req, res) => {
         isActive: d.isActive,
         createdAt: d.createdAt,
         driverProfile: d.driverProfile || {},
-        isOnline: onlineUsers.has(uid),
+        isOnline: onlineSet.has(uid),
         assignedContainer: c,
         totalAlerts: stats?.totalAlerts || 0,
         activeAlerts: stats?.activeAlerts || 0,

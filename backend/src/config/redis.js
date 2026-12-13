@@ -3,7 +3,9 @@
 // Package: redis v5 (đã có trong package.json)
 // Redis singleton (node-redis v5). Server không chết nếu Redis tắt; client tự kết nối lại nền.
 const { createClient } = require('redis');
+const { createModuleLogger } = require('../utils/logger');
 
+const log = createModuleLogger('redis');
 let client = null;
 
 const connectRedis = async () => {
@@ -19,20 +21,20 @@ const connectRedis = async () => {
     },
   });
 
-  client.on('ready', () => console.log(`[Redis] ✅ Sẵn sàng: ${url}`));
-  client.on('error', (err) => console.error('[Redis] ❌ Lỗi:', err.message));
-  client.on('reconnecting', () => console.warn('[Redis] 🔄 Đang kết nối lại...'));
-  client.on('end', () => console.warn('[Redis] 🔌 Kết nối đã đóng.'));
+  client.on('ready', () => log.info({ url }, 'redis_ready'));
+  client.on('error', (err) => log.error({ err: err.message }, 'redis_error'));
+  client.on('reconnecting', () => log.warn('redis_reconnecting'));
+  client.on('end', () => log.warn('redis_closed'));
 
   // Chờ tối đa 5s rồi cho server chạy tiếp (connect() sẽ không resolve nếu Redis tắt)
   const connecting = client.connect().catch((err) => {
-    console.error('[Redis] ❌ Không thể kết nối:', err.message);
+    log.error({ err: err.message }, 'redis_connect_failed');
   });
   const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
   await Promise.race([connecting, timeout]);
 
   if (!isReady()) {
-    console.warn('[Redis] ⚠️ Chưa kết nối — server chạy không cache, sẽ tự thử lại nền.');
+    log.warn('redis_offline_fallback');
   }
 };
 
@@ -51,7 +53,7 @@ const redisGet = async (key) => {
   try {
     return parse(await client.get(key));
   } catch (err) {
-    console.error(`[Redis] redisGet(${key}) lỗi:`, err.message);
+    log.error({ err: err.message, key }, 'redis_get_error');
     return null;
   }
 };
@@ -64,7 +66,7 @@ const redisSet = async (key, value, ttlSeconds = 0) => {
     if (ttlSeconds > 0) await client.setEx(key, ttlSeconds, serialized);
     else await client.set(key, serialized);
   } catch (err) {
-    console.error(`[Redis] redisSet(${key}) lỗi:`, err.message);
+    log.error({ err: err.message, key }, 'redis_set_error');
   }
 };
 
@@ -74,7 +76,7 @@ const redisDel = async (...keys) => {
   try {
     await client.del(flat);
   } catch (err) {
-    console.error(`[Redis] redisDel(${flat}) lỗi:`, err.message);
+    log.error({ err: err.message, keys: flat }, 'redis_del_error');
   }
 };
 
@@ -94,7 +96,7 @@ const redisDelPattern = async (pattern) => {
     } while (cursor !== '0');
     return deleted;
   } catch (err) {
-    console.error(`[Redis] redisDelPattern(${pattern}) lỗi:`, err.message);
+    log.error({ err: err.message, pattern }, 'redis_del_pattern_error');
     return 0;
   }
 };
@@ -106,8 +108,29 @@ const redisMGet = async (keys) => {
     const values = await client.mGet(keys);
     return values.map(parse);
   } catch (err) {
-    console.error('[Redis] redisMGet lỗi:', err.message);
+    log.error({ err: err.message }, 'redis_mget_error');
     return keys.map(() => null);
+  }
+};
+
+// Gắn @socket.io/redis-adapter để đồng bộ room & broadcast giữa nhiều tiến trình Backend
+const attachSocketRedisAdapter = async (io) => {
+  if (!io || !isReady() || !client) return null;
+  let subClient = null;
+  try {
+    const { createAdapter } = require('@socket.io/redis-adapter');
+    subClient = client.duplicate();
+    subClient.on('error', (err) => log.error({ err: err.message }, 'redis_adapter_sub_error'));
+    await subClient.connect();
+    io.adapter(createAdapter(client, subClient));
+    log.info('socket_redis_adapter_attached');
+    return subClient;
+  } catch (err) {
+    log.warn({ err: err.message }, 'socket_redis_adapter_fallback_memory');
+    if (subClient) {
+      await subClient.quit().catch(() => {});
+    }
+    return null;
   }
 };
 
@@ -120,4 +143,5 @@ module.exports = {
   redisDel,
   redisDelPattern,
   redisMGet,
+  attachSocketRedisAdapter,
 };

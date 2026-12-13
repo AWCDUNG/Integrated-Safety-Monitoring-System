@@ -9,6 +9,10 @@ npm-debug.log*
 .env.*
 !.env.example
 
+coverage
+tests
+vitest.config.js
+
 .git
 .gitignore
 .vscode

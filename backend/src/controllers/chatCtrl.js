@@ -5,15 +5,13 @@ const Conversation = require('../models/conversation');
 const Message = require('../models/message');
 const User = require('../models/user');
 const { isObjectId, toInt, toDate, cleanFile } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const MAX_TEXT = 5000;
 const TYPES = ['text', 'image', 'file'];
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[chatCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('chatCtrl');
 
 // Đọc unread cho cả Map (document) lẫn object (lean)
 const unreadOf = (conv, key) => {

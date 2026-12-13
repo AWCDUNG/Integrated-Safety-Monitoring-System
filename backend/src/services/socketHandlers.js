@@ -1,18 +1,26 @@
 // File: src/services/socketHandlers.js
-// ★ Socket.IO handlers — tách từ server.js để dễ bảo trì
+// ★ Socket.IO handlers + Đồng bộ danh sách online qua Redis (sẵn sàng horizontal scale)
 
 const { verifyJwt } = require('../utils/jwt');
 const { isObjectId, cleanFile } = require('../utils/validate');
 const { getUserState, getRoleName } = require('../middlewares/auth');
+const { getClient, isReady } = require('../config/redis');
+const { createModuleLogger } = require('../utils/logger');
+const { setSocketConnections, setOnlineUsersCount } = require('./metrics');
 const Conversation = require('../models/conversation');
 const Message = require('../models/message');
 const Container = require('../models/container');
 
+const log = createModuleLogger('socketHandlers');
+
 const MAX_TEXT_LENGTH = 5000;
 const MESSAGE_TYPES = ['text', 'image', 'file'];
 const FLEET_VIEW_ROLES = ['Admin', 'Guest'];
+const ONLINE_USERS_SET = 'socket:online_users';
+const ONLINE_SOCKET_TTL = 86400;
+const userSocketsKey = (userId) => `socket:online:${userId}`;
 
-// userId -> Set<socketId>
+// Fallback in-memory + theo dõi socket thuộc tiến trình hiện tại: userId -> Set<socketId>
 const onlineUsers = new Map();
 
 const createSocketLimiter = (max, windowMs) => {
@@ -40,9 +48,120 @@ const emitPresence = async (io, userId, online) => {
     const contacts = await getContactIds(userId);
     contacts.forEach(id => io.to(`user:${id}`).emit('chat:online', { userId, online }));
   } catch (err) {
-    console.error('[Chat - presence]', err.message);
+    log.error({ err: err.message, userId }, 'socket_emit_presence_error');
   }
 };
+
+async function markSocketOnline(userId, socketId) {
+  let set = onlineUsers.get(userId);
+  if (!set) {
+    set = new Set();
+    onlineUsers.set(userId, set);
+  }
+  set.add(socketId);
+
+  const client = getClient();
+  if (client && isReady()) {
+    try {
+      const key = userSocketsKey(userId);
+      await client.sAdd(key, socketId);
+      await client.expire(key, ONLINE_SOCKET_TTL);
+      await client.sAdd(ONLINE_USERS_SET, userId);
+      const total = await client.sCard(key);
+      return total === 1;
+    } catch (err) {
+      log.warn({ err: err.message, userId }, 'redis_mark_online_fallback');
+    }
+  }
+  return set.size === 1;
+}
+
+async function markSocketOffline(userId, socketId) {
+  const set = onlineUsers.get(userId);
+  let becameOfflineLocal = false;
+  if (set) {
+    set.delete(socketId);
+    if (set.size === 0) {
+      onlineUsers.delete(userId);
+      becameOfflineLocal = true;
+    }
+  }
+
+  const client = getClient();
+  if (client && isReady()) {
+    try {
+      const key = userSocketsKey(userId);
+      await client.sRem(key, socketId);
+      const remaining = await client.sCard(key);
+      if (remaining <= 0) {
+        await client.sRem(ONLINE_USERS_SET, userId);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      log.warn({ err: err.message, userId }, 'redis_mark_offline_fallback');
+    }
+  }
+  return becameOfflineLocal;
+}
+
+async function getOnlineUserIds() {
+  const set = new Set(onlineUsers.keys());
+  const client = getClient();
+  if (client && isReady()) {
+    try {
+      const members = await client.sMembers(ONLINE_USERS_SET);
+      members.forEach((id) => set.add(String(id)));
+    } catch (err) {
+      log.warn({ err: err.message }, 'redis_get_online_users_fallback');
+    }
+  }
+  return set;
+}
+
+async function isUserOnline(userId) {
+  const uid = String(userId);
+  if (onlineUsers.has(uid)) return true;
+  const client = getClient();
+  if (client && isReady()) {
+    try {
+      return (await client.sCard(userSocketsKey(uid))) > 0;
+    } catch (err) {
+      log.warn({ err: err.message, userId: uid }, 'redis_is_user_online_fallback');
+    }
+  }
+  return false;
+}
+
+async function cleanupInstancePresence() {
+  const client = getClient();
+  if (!client || !isReady()) {
+    onlineUsers.clear();
+    return;
+  }
+  for (const [uid, sockets] of onlineUsers.entries()) {
+    try {
+      const key = userSocketsKey(uid);
+      if (sockets.size > 0) {
+        await client.sRem(key, [...sockets]);
+      }
+      const remaining = await client.sCard(key);
+      if (remaining <= 0) {
+        await client.sRem(ONLINE_USERS_SET, uid);
+      }
+    } catch (err) {
+      log.warn({ err: err.message, userId: uid }, 'redis_cleanup_presence_error');
+    }
+  }
+  onlineUsers.clear();
+}
+
+function updateSocketMetrics(io) {
+  setSocketConnections(io?.engine?.clientsCount || 0);
+  getOnlineUserIds()
+    .then((ids) => setOnlineUsersCount(ids.size))
+    .catch(() => {});
+}
 
 // ★ Xác thực JWT + user còn hoạt động + có role, ngay lúc handshake
 const authMiddleware = async (socket, next) => {
@@ -69,7 +188,7 @@ const authMiddleware = async (socket, next) => {
     if (!socket.roleName) return next(new Error('NO_ROLE'));
     next();
   } catch (err) {
-    console.error('[Socket.IO - auth]', err.message);
+    log.error({ err: err.message }, 'socket_auth_error');
     next(new Error('AUTH_ERROR'));
   }
 };
@@ -78,7 +197,7 @@ const onConnection = (io) => async (socket) => {
   const userId = socket.userId;
   socket.allowSend = createSocketLimiter(20, 10000);
 
-  console.log(`[Socket.IO] ✅ ${socket.id} (user ${userId}, ${socket.roleName})`);
+  log.info({ socketId: socket.id, userId, role: socket.roleName }, 'socket_connected');
 
   // ===== Room cá nhân =====
   socket.join(`user:${userId}`);
@@ -92,14 +211,13 @@ const onConnection = (io) => async (socket) => {
       if (c && c.deviceId) socket.join(`device:${c.deviceId}`);
     }
   } catch (err) {
-    console.error('[Socket.IO - device rooms]', err.message);
+    log.error({ err: err.message, userId }, 'socket_join_device_rooms_error');
   }
 
-  // ===== Online =====
-  let sockets = onlineUsers.get(userId);
-  if (!sockets) { sockets = new Set(); onlineUsers.set(userId, sockets); }
-  sockets.add(socket.id);
-  if (sockets.size === 1) emitPresence(io, userId, true);
+  // ===== Online (Redis + local) =====
+  const becameOnline = await markSocketOnline(userId, socket.id);
+  updateSocketMetrics(io);
+  if (becameOnline) emitPresence(io, userId, true);
 
   socket.on('chat:join', () => {}); // tương thích client cũ
 
@@ -158,7 +276,7 @@ const onConnection = (io) => async (socket) => {
       const updated = await Conversation.findByIdAndUpdate(conversationId, update, { returnDocument: 'after' })
         .select('unreadCount').lean();
 
-      console.log(`[Chat] 💾 ${conversationId} từ ${userId}`);
+      log.debug({ conversationId, userId }, 'chat_message_saved');
 
       conversation.participants.forEach(pId => {
         io.to(`user:${pId.toString()}`).emit('chat:newMessage', { message: newMessage, conversationId });
@@ -171,7 +289,7 @@ const onConnection = (io) => async (socket) => {
 
       reply({ ok: true, messageId: newMessage._id });
     } catch (err) {
-      console.error('[Chat - send error]', err);
+      log.error({ err, userId }, 'chat_send_error');
       reply({ ok: false, error: 'SERVER_ERROR' });
     }
   });
@@ -182,7 +300,7 @@ const onConnection = (io) => async (socket) => {
       const ok = await Conversation.exists({ _id: conversationId, participants: userId });
       if (ok) socket.join(`conv:${conversationId}`);
     } catch (err) {
-      console.error('[Chat - joinConversation]', err.message);
+      log.error({ err: err.message, conversationId }, 'chat_join_conversation_error');
     }
   });
 
@@ -200,23 +318,21 @@ const onConnection = (io) => async (socket) => {
 
   socket.on('chat:getOnlineUsers', async () => {
     try {
-      const contacts = await getContactIds(userId);
-      socket.emit('chat:onlineList', contacts.filter(id => onlineUsers.has(id)));
+      const [contacts, onlineSet] = await Promise.all([
+        getContactIds(userId),
+        getOnlineUserIds(),
+      ]);
+      socket.emit('chat:onlineList', contacts.filter(id => onlineSet.has(id)));
     } catch (err) {
-      console.error('[Chat - getOnlineUsers]', err.message);
+      log.error({ err: err.message, userId }, 'chat_get_online_users_error');
     }
   });
 
-  socket.on('disconnect', () => {
-    console.log(`[Socket.IO] ❌ ${socket.id}`);
-    const set = onlineUsers.get(userId);
-    if (set) {
-      set.delete(socket.id);
-      if (set.size === 0) {
-        onlineUsers.delete(userId);
-        emitPresence(io, userId, false);
-      }
-    }
+  socket.on('disconnect', async () => {
+    log.info({ socketId: socket.id, userId }, 'socket_disconnected');
+    const becameOffline = await markSocketOffline(userId, socket.id);
+    updateSocketMetrics(io);
+    if (becameOffline) emitPresence(io, userId, false);
   });
 };
 
@@ -226,4 +342,12 @@ function setupSocket(io) {
   io.on('connection', onConnection(io));
 }
 
-module.exports = { setupSocket, onlineUsers };
+module.exports = {
+  setupSocket,
+  onlineUsers,
+  getOnlineUserIds,
+  isUserOnline,
+  markSocketOnline,
+  markSocketOffline,
+  cleanupInstancePresence,
+};

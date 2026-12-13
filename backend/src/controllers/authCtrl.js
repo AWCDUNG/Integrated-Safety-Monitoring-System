@@ -10,6 +10,9 @@ const { generateToken } = require('../utils/jwt');
 const { invalidateUserState } = require('../middlewares/auth');
 const { redisGet, redisSet, redisDel, isReady } = require('../config/redis');
 const { isString, isEmail, normEmail } = require('../utils/validate');
+const { createModuleLogger, createServerError } = require('../utils/logger');
+
+const log = createModuleLogger('authCtrl');
 
 const isProd = process.env.NODE_ENV === 'production';
 const BCRYPT_COST = 12;
@@ -30,10 +33,7 @@ const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
 const safeEqual = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 
 const fail = (res, code, message) => res.status(code).json({ message });
-const serverError = (res, tag, err) => {
-  console.error(`[authCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('authCtrl', { withStatus: false });
 
 // ==========================================
 // 1. YÊU CẦU OTP
@@ -59,21 +59,21 @@ exports.requestOTP = async (req, res) => {
         await redisSet(otpKey, otpCode, OTP_TTL);
         await redisDel(`otp_try:${email}`);
       } catch (err) {
-        console.warn('[authCtrl] Redis lưu OTP thất bại:', err.message);
+        log.warn({ err: err.message, email }, 'redis_save_otp_failed');
       }
     }
     try {
       await OTP.deleteMany({ email, purpose: 'register' });
       await OTP.create({ email, otp: otpCode, purpose: 'register' });
     } catch (err) {
-      console.warn('[authCtrl] MongoDB lưu OTP lỗi:', err.message);
+      log.warn({ err: err.message, email }, 'mongo_save_otp_failed');
     }
 
     const isSent = await sendEmailOTP(email, otpCode, 'register');
     if (!isSent) {
       // Production: không bao giờ trả OTP ra ngoài
       if (isProd) return fail(res, 503, 'Không gửi được email OTP. Vui lòng thử lại sau.');
-      console.warn('[authCtrl] ⚠️ Gửi email thất bại, trả OTP trực tiếp (DEV MODE)');
+      log.warn({ email }, 'email_otp_dev_fallback');
       return res.status(200).json({
         message: 'Email chưa cấu hình. OTP được trả trực tiếp (chỉ dùng khi dev).',
         otp: otpCode
@@ -138,7 +138,7 @@ exports.register = async (req, res) => {
           otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'register' }));
         }
       } catch (err) {
-        console.warn('[authCtrl] Redis verify OTP lỗi, fallback MongoDB:', err.message);
+        log.warn({ err: err.message, email }, 'redis_verify_otp_fallback');
         otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'register' }));
       }
     } else {
@@ -312,7 +312,7 @@ exports.getMe = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('[authCtrl - getMe]', error);
+    log.error({ err: error }, 'auth_get_me_error');
     res.status(500).json({ status: 'error', message: 'Lỗi server' });
   }
 };
@@ -347,20 +347,20 @@ exports.requestResetOTP = async (req, res) => {
         await redisSet(otpKey, otpCode, OTP_TTL);
         await redisDel(`fp_try:${email}`);
       } catch (err) {
-        console.warn('[authCtrl] Redis lưu reset OTP lỗi:', err.message);
+        log.warn({ err: err.message, email }, 'redis_save_reset_otp_failed');
       }
     }
     try {
       await OTP.deleteMany({ email, purpose: 'reset' });
       await OTP.create({ email, otp: otpCode, purpose: 'reset' });
     } catch (err) {
-      console.warn('[authCtrl] MongoDB lưu reset OTP lỗi:', err.message);
+      log.warn({ err: err.message, email }, 'mongo_save_reset_otp_failed');
     }
 
     const isSent = await sendEmailOTP(email, otpCode, 'reset');
     if (!isSent) {
       if (isProd) return fail(res, 503, 'Không gửi được email OTP. Vui lòng thử lại sau.');
-      console.warn('[authCtrl] ⚠️ Gửi email reset thất bại, trả OTP trực tiếp (DEV MODE)');
+      log.warn({ email }, 'email_reset_otp_dev_fallback');
       return res.status(200).json({
         message: 'Email chưa cấu hình. OTP đặt lại mật khẩu trả trực tiếp (chỉ dùng khi dev).',
         otp: otpCode,
@@ -412,7 +412,7 @@ exports.resetPassword = async (req, res) => {
           otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'reset' }));
         }
       } catch (err) {
-        console.warn('[authCtrl] Redis verify reset OTP lỗi, fallback MongoDB:', err.message);
+        log.warn({ err: err.message, email }, 'redis_verify_reset_otp_fallback');
         otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'reset' }));
       }
     } else {

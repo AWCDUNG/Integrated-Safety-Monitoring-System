@@ -9,6 +9,9 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const Role = require('../models/role');
 const User = require('../models/user');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('seedRoles');
 
 const isProd = process.env.NODE_ENV === 'production';
 const BCRYPT_COST = 12;
@@ -31,7 +34,7 @@ async function migrateLegacyManagerAndSeedGuest() {
     const res = await User.updateMany({ role: legacyManager._id }, { $set: { role: guestRole._id } });
     await Role.deleteOne({ _id: legacyManager._id });
     if (res.modifiedCount > 0) {
-      console.log(`[Seed] 🔄 Đã chuyển đổi ${res.modifiedCount} tài khoản Manager cũ sang vai trò Guest (Khách).`);
+      log.info({ modifiedCount: res.modifiedCount }, 'migrated_legacy_manager_to_guest');
     }
   }
 
@@ -44,7 +47,7 @@ async function migrateLegacyManagerAndSeedGuest() {
       role: guestRole._id,
       isActive: true
     });
-    console.log(`[Seed] ✅ Đã tạo tài khoản Khách trải nghiệm nhanh: ${DEMO_GUEST_EMAIL}`);
+    log.info({ email: DEMO_GUEST_EMAIL }, 'seeded_demo_guest');
   }
 }
 
@@ -106,13 +109,13 @@ const seedRolesAndAdmin = async () => {
     let password = process.env.ADMIN_PASSWORD;
     if (!password) {
       if (isProd) {
-        console.warn('[Seed] ⚠️ Production: ADMIN_PASSWORD chưa cấu hình — bỏ qua tự tạo Admin mặc định.');
+        log.warn('seed_admin_password_missing_prod');
         return;
       }
       password = 'Admin@123456';
     }
     if (password.length < 8 || password.length > 72) {
-      console.warn('[Seed] ⚠️ ADMIN_PASSWORD phải từ 8–72 ký tự — bỏ qua tạo Admin.');
+      log.warn('seed_admin_password_invalid_length');
       return;
     }
 
@@ -124,10 +127,10 @@ const seedRolesAndAdmin = async () => {
         password: await bcrypt.hash(password, BCRYPT_COST),
         role: adminRole._id
       });
-      console.log(`[Seed] ✅ Đã khởi tạo tài khoản Admin mặc định: ${ADMIN_EMAIL}`);
+      log.info({ email: ADMIN_EMAIL }, 'seeded_default_admin');
     }
   } catch (err) {
-    console.warn('[Seed] Khởi tạo roles/admin thất bại:', err.message);
+    log.warn({ err: err.message }, 'seed_roles_admin_failed');
   }
 };
 

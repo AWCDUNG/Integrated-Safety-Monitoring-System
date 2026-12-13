@@ -5,15 +5,13 @@ const User = require('../models/user');
 const Role = require('../models/role');
 const { redisDel } = require('../config/redis');
 const { isObjectId, isString } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const VALID_STATUSES = ['active', 'inactive', 'maintenance'];
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, err) => {
-  console.error('[containerCtrl]', err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('containerCtrl');
 
 const invalidateContainersCache = (deviceId) => {
   const keys = ['containers:active_ids', 'containers:all_ids'];

@@ -6,12 +6,10 @@ const Maintenance = require('../models/maintenance');
 const DeviceData = require('../models/deviceData');
 const Container = require('../models/container');
 const { toDate } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[reportCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('reportCtrl');
 
 const MAX_RANGE_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;

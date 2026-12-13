@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Build giao diện React + Vite 8 & Tạo chứng chỉ TLS dự phòng
 # ==========================================
-FROM node:20-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 

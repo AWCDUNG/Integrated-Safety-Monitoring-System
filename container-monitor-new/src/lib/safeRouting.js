@@ -120,7 +120,7 @@ function formatStepInstruction(step) {
 /**
  * Chấm điểm an toàn (0–100) cho một tuyến OSRM thực tế
  */
-function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandardPrimary = false) {
+export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandardPrimary = false) {
   const coords = (rawRoute.geometry?.coordinates || []).map((c) => [c[1], c[0]]);
   const totalMeters = Math.max(rawRoute.distance || 1, 1);
   const distanceKm = +(totalMeters / 1000).toFixed(1);
@@ -322,7 +322,7 @@ async function queryOsrmVia(origin, via, destination) {
 /**
  * Kiểm tra nghiêm ngặt tuyến thăm dò có bị "rẽ ngang chạm điểm rồi quay lại đường cũ" (như vòng lặp công viên) hay không
  */
-function isCleanParallelCorridor(candidate, baseRoute) {
+export function isCleanParallelCorridor(candidate, baseRoute) {
   if (!candidate || !baseRoute) return false;
   // Không dài quá 1.32 lần tuyến chuẩn và phải chênh tối thiểu 250m
   if (candidate.distance > baseRoute.distance * 1.32) return false;

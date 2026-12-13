@@ -2,9 +2,9 @@
 
 - **🌐 Hệ thống chạy thực tế 24/7 (AWS Cloud + Let's Encrypt HTTPS):** https://project-container.duckdns.org
 - **📦 Kho mã nguồn & Tự động hóa CI/CD:** https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System
-- **🔑 Quy mô mã nguồn hiện tại:** `48` module Backend Node.js + `77` tệp giao diện Web React 19 + `31` module Mobile Expo + `11` tệp Firmware ESP32 + `4` luồng tự động hóa GitHub Actions (`ci.yml`, `cd.yml`, `backup-s3.yml`, `dependabot.yml`).
+- **🔑 Quy mô mã nguồn hiện tại:** `51` module Backend Node.js + `78` tệp nguồn Web React 19 + `31` module Mobile Expo + `11` tệp Firmware ESP32 + `4` luồng tự động hóa GitHub Actions (`ci.yml`, `cd.yml`, `backup-s3.yml`, `dependabot.yml`).
 
-> Toàn bộ hệ thống đã được nâng cấp từ mô hình chạy thử cục bộ (`npm run dev`) lên **kiến trúc Production hoàn chỉnh trên đám mây AWS**, đạt `0` lỗ hổng bảo mật (`npm audit --audit-level=high`), `0` lỗi/cảnh báo ESLint, `21/21` bài kiểm thử tự động PASS (`12` suites) và mã hóa chuẩn **HTTPS TLS 1.3 + HTTP/2 + HSTS** chính chủ từ Let's Encrypt.
+> Toàn bộ hệ thống đã được nâng cấp từ mô hình chạy thử cục bộ (`npm run dev`) lên **kiến trúc Production hoàn chỉnh trên đám mây AWS**, đạt `0` lỗ hổng bảo mật (`npm audit --audit-level=high`), `0` lỗi/cảnh báo ESLint, **`26/26` bài kiểm thử Backend (`15` suites) + `11/11` bài kiểm thử Frontend Vitest (`2` suites)** đều PASS và mã hóa chuẩn **HTTPS TLS 1.3 + HTTP/2 + HSTS** chính chủ từ Let's Encrypt.
 
 ---
 
@@ -20,8 +20,8 @@ flowchart LR
 
     subgraph AWS["Đám Mây AWS EC2 ap-southeast-2 (Ubuntu 26.04.1 + Docker)"]
         NGX["NGINX Reverse Proxy (:80 & :443 TLS 1.3 + HSTS)"]
-        API["Backend Node.js 20 + Express 5 + Socket.IO (:3000 nội bộ)"]
-        RDS["Redis 8 (Lua Rate Limit + Cache + OTP)"]
+        API["Backend Node.js 24 + Express 5 + Socket.IO (:3000 nội bộ)"]
+        RDS["Redis 8 (Lua Rate Limit + Cache + Socket Adapter)"]
     end
 
     subgraph Data["Tầng Lưu Trữ & Sao Lưu"]
@@ -68,13 +68,18 @@ flowchart LR
   - Kiểm tra chữ ký nhị phân **Magic Bytes** tệp tải lên chống giả mạo mã độc XSS tại [uploadCtrl.js](backend/src/controllers/uploadCtrl.js).
   - Khóa chống spam đăng nhập/OTP/API bằng tập lệnh **Atomic Lua trên Redis** tại [rateLimiter.js](backend/src/middlewares/rateLimiter.js).
   - Bảo toàn giá trị `null` trung thực khi cảm biến DHT11 lỗi (không ép sai về `0°C`) tại [deviceDataCtrl.js](backend/src/controllers/deviceDataCtrl.js).
-- **21/21 Bài kiểm thử tự động (`12 Suites`):** Bao phủ cú pháp, bảo mật JWT/API Key/Upload, RBAC 3 cấp, cảm biến, Chat `pairKey` và chữ ký AWS S3 SigV4 tại [backend.test.js](backend/tests/backend.test.js).
+- **26/26 Bài kiểm thử Backend (`15 Suites`) + 11/11 Bài kiểm thử Frontend Vitest (`2 Files`):** Bao phủ cú pháp, bảo mật JWT/API Key/Upload, RBAC 3 cấp, cảm biến, Chat `pairKey`, chữ ký AWS S3 SigV4, Pino redaction, Prometheus `/metrics` & `metricsAuth` tại [backend.test.js](backend/tests/backend.test.js), cùng thuật toán định tuyến an toàn [safeRouting.test.js](container-monitor-new/tests/safeRouting.test.js) và ngưỡng cảnh báo [thresholdsAndCsv.test.js](container-monitor-new/tests/thresholdsAndCsv.test.js).
 
 ### 🐳 Hạng mục 3: Đóng gói Multi-Stage Docker & Trạm gác NGINX HTTPS (TLS 1.3)
 - **Đóng gói chuẩn Production:**
-  - [backend/Dockerfile](backend/Dockerfile): Ảnh nền `node:20-bookworm-slim`, chạy tiến trình dưới quyền người dùng giới hạn `USER node` (non-root) kèm `HEALTHCHECK`.
-  - [container-monitor-new/Dockerfile](container-monitor-new/Dockerfile): Build 2 tầng (Node 20 biên dịch Vite 8 -> chuyển sang `nginx:alpine` siêu nhẹ).
+  - [backend/Dockerfile](backend/Dockerfile): Ảnh nền `node:24-bookworm-slim`, chạy tiến trình dưới quyền người dùng giới hạn `USER node` (non-root) kèm `HEALTHCHECK`.
+  - [container-monitor-new/Dockerfile](container-monitor-new/Dockerfile): Build 2 tầng (Node 24 biên dịch Vite 8 -> chuyển sang `nginx:alpine` siêu nhẹ).
   - Tách biệt rõ [docker-compose.yml](docker-compose.yml) (phát triển/LAN) và [docker-compose.prod.yml](docker-compose.prod.yml) (máy chủ AWS EC2).
+
+### 📡 Hạng mục 4: Observability (`pino` + Prometheus `/metrics`) & Mở rộng đa tiến trình (`@socket.io/redis-adapter`)
+- **Structured JSON Logging ([logger.js](backend/src/utils/logger.js)):** Chuẩn hóa toàn bộ log hệ thống sang JSON bằng **`pino`**, gắn mã truy vết **`X-Request-Id`** cho từng HTTP request và tự động che giấu (**redact**) `Authorization`, `X-API-Key`, `password`, `token`, `otp` khỏi log Docker.
+- **Giám sát hiệu năng Prometheus ([metrics.js](backend/src/services/metrics.js) + [metricsAuth.js](backend/src/middlewares/metricsAuth.js)):** Cung cấp endpoint **`/metrics`** và **`/api/metrics`** (định dạng `@prometheus-io/client`) đo lưu lượng HTTP, histogram thời gian phản hồi, số gói telemetry ESP32 (`iot_telemetry_ingested_total`), số cảnh báo (`iot_alerts_triggered_total`), kết nối Socket.IO và trạng thái sống MongoDB/Redis — đồng thời chặn truy cập công cộng qua NGINX khi thiếu `METRICS_TOKEN` hoặc JWT `Admin`.
+- **Sẵn sàng mở rộng ngang (`Horizontal Scaling`):** Tích hợp **`@socket.io/redis-adapter`** ([redis.js](backend/src/config/redis.js)) và đồng bộ trạng thái `onlineUsers` qua Redis Set ([socketHandlers.js](backend/src/services/socketHandlers.js)), kèm dọn trạng thái an toàn khi tắt server (`cleanupInstancePresence`), tự động fallback về bộ nhớ cục bộ nếu Redis tạm ngắt.
 
 ---
 
@@ -88,11 +93,11 @@ flowchart LR
 flowchart TB
     PUSH["git push origin main / Pull Request"] --> S1["1. Secret & Security Scan (git ls-files chặn .env, secrets.h, *.pem)"]
 
-    S1 --> S2A["2. Backend CI: npm ci -> npm audit -> 21/21 node:test"]
-    S1 --> S2B["3. Frontend CI: npm ci -> npm audit -> ESLint -> Vite 8 Build -> Artifact"]
+    S1 --> S2A["2. Backend CI: npm ci -> npm audit -> 26/26 node:test"]
+    S1 --> S2B["3. Frontend CI: npm ci -> npm audit -> ESLint -> 11/11 Vitest -> Vite 8 Build"]
     S1 --> S2C["4. Mobile CI: Kiểm tra app.json & cây module Expo/JS"]
 
-    S2A & S2B & S2C --> S3["5. Docker Build & Live Smoke Test (--profile local-db: kiểm tra :80 & :443 TLS 1.3 + HSTS)"]
+    S2A & S2B & S2C --> S3["5. Docker Build & Live Smoke Test (--profile local-db: :80/:443 TLS 1.3 + /api/metrics guard + Redis Adapter)"]
 
     S3 -- "Chỉ chạy tiếp khi CI đạt 100% trên main (workflow_run)" --> CD1["CD Chặng 1: Docker Buildx Layer Cache -> Push :sha-xxxxxxx & :latest lên GHCR"]
     CD1 --> CD2{"Đã gắn Secrets VPS_HOST & VPS_SSH_KEY?"}
@@ -104,7 +109,7 @@ flowchart TB
 
 | Workflow / Cấu hình | Sự kiện kích hoạt | Vai trò & Cơ chế đảm bảo an toàn |
 |---|---|---|
-| **Kiểm định Chất lượng (CI)**<br>[.github/workflows/ci.yml](.github/workflows/ci.yml) | `push` / `pull_request` (`main`, `master`, `develop`), `workflow_dispatch` | • **Quét khóa bí mật (`secret-scan`):** Chặn commit chứa `.env`, `secrets.h`, `*.pem`, `*.key`.<br>• **Kiểm tra độc lập 3 phân hệ song song:** Backend (`npm audit` + `21/21` `node:test`), Web (`npm audit` + `ESLint` + `Vite 8`), Mobile (validate JSON & mã nguồn JS).<br>• **Smoke Test tích hợp (`docker-cd-smoke`):** Dựng cụm Docker đầy đủ (`mongo`, `redis`, `backend`, `frontend`) ngay trên runner Ubuntu, gọi kiểm tra `http://127.0.0.1/api/health`, `https://127.0.0.1/api/health` và header `Strict-Transport-Security`.<br>• **Tiết kiệm tài nguyên:** Dùng `cancel-in-progress: true` tự hủy lượt chạy cũ nếu dev push liên tiếp. |
+| **Kiểm định Chất lượng (CI)**<br>[.github/workflows/ci.yml](.github/workflows/ci.yml) | `push` / `pull_request` (`main`, `master`, `develop`), `workflow_dispatch` | • **Quét khóa bí mật (`secret-scan`):** Chặn commit chứa `.env`, `secrets.h`, `*.pem`, `*.key`.<br>• **Kiểm tra độc lập 3 phân hệ song song:** Backend (`npm audit` + `26/26` `node:test`), Web (`npm audit` + `ESLint` + `11/11` `Vitest` + `Vite 8`), Mobile (validate JSON & mã nguồn JS).<br>• **Smoke Test tích hợp (`docker-cd-smoke`):** Dựng cụm Docker đầy đủ (`mongo`, `redis`, `backend`, `frontend`) ngay trên runner Ubuntu, gọi kiểm tra `http://127.0.0.1/api/health`, `https://127.0.0.1/api/health`, bảo vệ `401`/`200` của `/api/metrics`, log `socket_redis_adapter_attached` và header `Strict-Transport-Security`.<br>• **Tiết kiệm tài nguyên:** Dùng `cancel-in-progress: true` tự hủy lượt chạy cũ nếu dev push liên tiếp. |
 | **Triển khai Tự động (CD)**<br>[.github/workflows/cd.yml](.github/workflows/cd.yml) | `workflow_run` sau khi `ci.yml` **Success** trên `main`, thẻ `v*.*.*`, `workflow_dispatch` | • **Cổng chặn an toàn (`workflow_run`):** Nếu bước CI phát hiện lỗi cú pháp, rớt test hay cảnh báo bảo mật, CD tự động không chạy.<br>• **Định danh phiên bản bất biến:** Đẩy cả Backend & Frontend image lên `ghcr.io` với hai thẻ `:latest` và `:sha-<7_ký_tự>` (hỗ trợ quay lui nhanh về commit cũ).<br>• **Triển khai không gián đoạn:** `cancel-in-progress: false` tránh ngắt giữa chừng khi đang ghi lên server; kết nối EC2 qua SSH key lưu mã hóa trong GitHub Secrets, tải image mới (`docker compose pull && up -d --remove-orphans`), kiểm tra lại `https://127.0.0.1/api/health` (tối đa 70 giây) và chạy `docker image prune -f` dọn image cũ tránh đầy ổ cứng.<br>• **Dọn khóa tức thì:** Luôn chạy bước xóa `~/.ssh/deploy_key` (`if: always()`). |
 | **Sao lưu Định kỳ (S3 Backup)**<br>[.github/workflows/backup-s3.yml](.github/workflows/backup-s3.yml) | `schedule` (`0 19 * * *` UTC = `02:00` sáng VN), `workflow_dispatch` | • Trích xuất luồng MongoDB, nén `.ndjson.gz` và đẩy lên **Amazon S3 (`AES-256`)** bằng [backupMongoToS3.js](backend/src/scripts/backupMongoToS3.js), xóa tạm trên runner sau khi hoàn tất (`if: always()`). |
 | **Canh gác Thư viện (Security Bot)**<br>[.github/dependabot.yml](.github/dependabot.yml) | Lịch định kỳ hằng tuần (`weekly`) | • Tự động quét bản vá bảo mật và mở Pull Request cho **6 thành phần**: `npm` (`/backend`, `/container-monitor-new`, `/container-monitor-mobile`), `docker` (`/backend`, `/container-monitor-new`) và `github-actions` (`/`). |
@@ -128,7 +133,7 @@ Hệ thống triển khai thực tế tại khu vực **Asia Pacific (Sydney —
 
 Toàn bộ cụm Production chạy trên mạng cầu nối cô lập `app-network` với chính sách bảo vệ và giới hạn phần cứng rõ ràng cho từng dịch vụ:
 - **`frontend` (`nginx:alpine`):** Giới hạn `0.50` vCPU, `256 MB` RAM; dịch vụ duy nhất gắn cổng `80:80` và `443:443`; mount thư mục chứng chỉ `./certs:/etc/nginx/certs` và `certbot-webroot:/var/www/certbot`.
-- **`backend` (`Node.js 20`):** Giới hạn `1.00` vCPU, `512 MB` RAM; chạy dưới quyền giới hạn `USER node`; biến môi trường production (`NODE_ENV=production`, `ALLOW_LAN_ORIGINS=false`, `REDIS_URL=redis://redis:6379`); không expose cổng ra host.
+- **`backend` (`Node.js 24`):** Giới hạn `1.00` vCPU, `512 MB` RAM; chạy dưới quyền giới hạn `USER node`; biến môi trường production (`NODE_ENV=production`, `ALLOW_LAN_ORIGINS=false`, `REDIS_URL=redis://redis:6379`); không expose cổng ra host.
 - **`redis` (`redis:latest`):** Giới hạn `0.50` vCPU, `192 MB` RAM (`--maxmemory 128mb --maxmemory-policy allkeys-lru --save 60 100`); chỉ mở nội bộ phục vụ Backend.
 - **Chuẩn vận hành:** Tất cả container bật `no-new-privileges:true`, `restart: always`, log rotation (`max-size: 10m`, `max-file: 3`) và Docker Healthcheck tự động.
 
@@ -154,14 +159,14 @@ Toàn bộ cụm Production chạy trên mạng cầu nối cô lập `app-netwo
 | **2. Biên mạng NGINX** | **TLS 1.3 + HTTP/2 + HSTS**, Rate Limit biên, chặn truy cập file ẩn `/.`. |
 | **3. Cô lập Container** | Mạng Docker kín `app-network`, `USER node` (non-root), `no-new-privileges:true`. |
 | **4. Ứng dụng & Dữ liệu** | `JWT HS256`, `bcryptjs`, RBAC 3 cấp (`Admin/Driver/Guest`), `timingSafeEqual` cho `X-API-Key`, kiểm tra nhị phân **Magic Bytes** tệp tải lên, Atomic **Lua Rate Limit** trên Redis. |
-| **5. Tài chính & Vận hành** | **AWS Budgets (`Zero spend`)**, tự động quét lỗ hổng **Dependabot**, kiểm thử 21 bài test tự động trước mọi lần triển khai CD. |
+| **5. Tài chính & Vận hành** | **AWS Budgets (`Zero spend`)**, tự động quét lỗ hổng **Dependabot**, kiểm thử `26/26` Backend + `11/11` Frontend Vitest + Smoke Test `/api/metrics` trước mọi lần triển khai CD. |
 
 ---
 
 ## 5. Điểm Nhấn Kỹ Thuật Đắt Giá Khi Thuyết Trình / Bảo Vệ Đồ Án
 
 1. **Tách Build khỏi VPS miễn phí:** Tận dụng GitHub Actions đóng gói Image đẩy lên `ghcr.io`, kết hợp `2 GB Swap` giúp máy chủ AWS EC2 `t3.micro` (1 GB RAM) vận hành ổn định 3 container mà không bao giờ treo máy khi cập nhật.
-2. **An toàn triển khai hai tầng (`ci.yml` -> `cd.yml`):** Code mới bắt buộc vượt qua quét bảo mật, `npm audit`, 21/21 bài test và Smoke Test Docker trước khi tự động cập nhật sang AWS; mỗi bản phát hành đều lưu tag theo commit (`:sha-*`) để dễ quay lui.
+2. **An toàn triển khai hai tầng (`ci.yml` -> `cd.yml`):** Code mới bắt buộc vượt qua quét bảo mật, `npm audit`, `37` bài test tự động (`26` Backend + `11` Frontend Vitest) và Smoke Test Docker trước khi tự động cập nhật sang AWS; mỗi bản phát hành đều lưu tag theo commit (`:sha-*`) để dễ quay lui.
 3. **Lưu trữ phân tầng nóng/lạnh:** Kết hợp chỉ mục tự dọn **TTL 30 ngày** trên MongoDB (tối ưu hiệu năng truy vấn) với luồng **Sao lưu nén Gzip mã hóa `AES-256` bằng chữ ký `AWS4-HMAC-SHA256` sang Amazon S3** (lưu trữ lịch sử dài hạn, 0 thư viện ngoài).
 4. **Cổng kép thông minh trên NGINX:** Ép `https://project-container.duckdns.org` cho Web/Mobile (bắt buộc để mở khóa GPS trình duyệt và WebSocket `wss://`), đồng thời giữ cổng `:80` cho giai đoạn kiểm thử phần cứng ESP32 trước khi chuyển sang `WiFiClientSecure`.
 

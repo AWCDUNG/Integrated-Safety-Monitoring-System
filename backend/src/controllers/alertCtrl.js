@@ -2,12 +2,10 @@
 const Alert = require('../models/alert');
 const Container = require('../models/container');
 const { isObjectId, toInt } = require('../utils/validate');
+const { createServerError } = require('../utils/logger');
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[alertCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('alertCtrl');
 
 // null = Admin/Guest xem toàn đội xe (Guest chỉ đọc); string = deviceId của Driver; '__NONE__' = Driver chưa gán xe
 async function getDriverDeviceScope(req) {

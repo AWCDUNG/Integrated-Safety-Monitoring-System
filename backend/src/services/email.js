@@ -1,5 +1,8 @@
 // File: src/services/email.js
 const nodemailer = require('nodemailer');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('email');
 
 const createTransporter = () => {
   const user = (process.env.EMAIL_USER || '').trim();
@@ -21,7 +24,7 @@ const sendEmailOTP = async (emailTo, otpCode, purpose = 'register') => {
   const pass = (process.env.EMAIL_PASS || '').replace(/\s+/g, '');
 
   if (!user || !pass) {
-    console.warn('[Email] EMAIL_USER/EMAIL_PASS chưa cấu hình — bỏ qua gửi mail');
+    log.warn({ purpose }, 'email_credentials_missing');
     return false;
   }
 
@@ -54,10 +57,10 @@ const sendEmailOTP = async (emailTo, otpCode, purpose = 'register') => {
         </div>
       `
     });
-    console.log(`[Email] Đã gửi OTP (${purpose}) thành công tới ${emailTo}`);
+    log.info({ purpose, emailTo }, 'email_otp_sent');
     return true;
   } catch (error) {
-    console.error(`[Email] Lỗi gửi mail tới ${emailTo}: ${error.message}`);
+    log.error({ err: error.message, purpose, emailTo }, 'email_otp_failed');
     return false;
   }
 };

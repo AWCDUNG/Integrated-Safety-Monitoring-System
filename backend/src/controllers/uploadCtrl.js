@@ -4,6 +4,9 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('uploadCtrl');
 
 const UPLOAD_DIR = path.resolve(__dirname, '../../uploads');
 const MAX_BYTES = 5 * 1024 * 1024; // 5MB
@@ -118,7 +121,7 @@ exports.uploadFile = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('[uploadCtrl - uploadFile]', error);
+    log.error({ err: error }, 'upload_file_error');
     return fail(res, 500, 'Lỗi tải tệp lên server');
   }
 };

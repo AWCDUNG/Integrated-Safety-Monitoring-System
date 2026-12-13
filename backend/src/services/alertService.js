@@ -3,6 +3,7 @@
 const Alert = require('../models/alert');
 const Container = require('../models/container');
 const { redisGet, redisSet, isReady } = require('../config/redis');
+const { recordAlertTriggered } = require('./metrics');
 
 const COOLDOWN_SEC = 60;
 const SEVERITY_RANK = { warning: 1, critical: 2 };
@@ -188,10 +189,13 @@ async function evaluateAndRecordAlerts(payloads, io) {
 
   const saved = await Alert.insertMany(docsToSave, { ordered: false });
 
-  if (io) {
+  if (Array.isArray(saved)) {
     for (const alertDoc of saved) {
-      const plain = alertDoc.toObject();
-      io.to('devices:all').to(`device:${plain.deviceId}`).emit('alert:new', plain);
+      const plain = typeof alertDoc.toObject === 'function' ? alertDoc.toObject() : alertDoc;
+      recordAlertTriggered(plain.type, plain.severity);
+      if (io) {
+        io.to('devices:all').to(`device:${plain.deviceId}`).emit('alert:new', plain);
+      }
     }
   }
 

@@ -1,5 +1,8 @@
 // Xác thực thiết bị IoT (ESP32) bằng header: X-API-Key
 const crypto = require('crypto');
+const { createModuleLogger } = require('../utils/logger');
+
+const log = createModuleLogger('apiKey');
 
 // So sánh constant-time (hash trước để 2 buffer luôn cùng độ dài)
 const safeEqual = (a, b) => {
@@ -14,13 +17,13 @@ const verifyApiKey = (req, res, next) => {
   if (!validKey) {
     // Production: fail-closed
     if (process.env.NODE_ENV === 'production') {
-      console.error('[apiKey] ❌ DEVICE_API_KEY chưa cấu hình — từ chối request');
+      log.error('device_api_key_missing_production');
       return res.status(500).json({
         status: 'error',
         message: 'Server chưa cấu hình xác thực thiết bị.'
       });
     }
-    console.warn('[apiKey] ⚠️ DEVICE_API_KEY chưa cấu hình — bỏ qua kiểm tra (DEV MODE)');
+    log.warn('device_api_key_missing_dev_bypass');
     return next();
   }
 

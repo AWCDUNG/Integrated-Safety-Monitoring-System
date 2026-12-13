@@ -4,7 +4,11 @@ const DeviceData = require('../models/deviceData');
 const Container = require('../models/container');
 const { redisGet, redisSet, redisMGet } = require('../config/redis');
 const { evaluateAndRecordAlerts } = require('../services/alertService');
+const { recordTelemetryIngest } = require('../services/metrics');
 const { toInt } = require('../utils/validate');
+const { createModuleLogger, createServerError } = require('../utils/logger');
+
+const log = createModuleLogger('deviceDataCtrl');
 
 const TTL_LATEST = 30;
 const TTL_CONTAINER_IDS = 60;
@@ -14,10 +18,7 @@ const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const isDeviceId = (v) => typeof v === 'string' && DEVICE_ID_RE.test(v);
 
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
-const serverError = (res, tag, err) => {
-  console.error(`[deviceDataCtrl - ${tag}]`, err);
-  return fail(res, 500, 'Lỗi server');
-};
+const serverError = createServerError('deviceDataCtrl');
 
 // Gửi tới Admin/Manager + Driver của xe đó (mỗi socket nhận đúng 1 lần)
 const emitDevice = (io, payload) => {
@@ -133,15 +134,16 @@ exports.postDeviceData = async (req, res) => {
       const deviceIds = await getActiveContainerDeviceIds();
       const payloads = deviceIds.map(dId => ({ ...base, deviceId: dId }));
 
+      recordTelemetryIngest(deviceId, 'multiplex');
       payloads.forEach(p => emitDevice(io, p));
       await Promise.allSettled(payloads.map(p => redisSet(`latest:${p.deviceId}`, p, TTL_LATEST)));
 
       if (payloads.length) {
         DeviceData.insertMany(payloads, { ordered: false }).catch(err => {
-          console.error('[deviceDataCtrl - insertMany bg]', err.message);
+          log.error({ err: err.message, deviceId }, 'device_data_insert_many_bg_error');
         });
         evaluateAndRecordAlerts(payloads, io).catch(err => {
-          console.error('[alertService bg]', err.message);
+          log.error({ err: err.message, deviceId }, 'alert_service_bg_error');
         });
       }
 
@@ -153,14 +155,15 @@ exports.postDeviceData = async (req, res) => {
 
     // ----- Thiết bị thường -----
     const payload = { ...base, deviceId };
+    recordTelemetryIngest(deviceId, 'direct');
     emitDevice(io, payload);
     await redisSet(`latest:${deviceId}`, payload, TTL_LATEST);
 
     DeviceData.create(payload).catch(err => {
-      console.error('[deviceDataCtrl - create bg]', err.message);
+      log.error({ err: err.message, deviceId }, 'device_data_create_bg_error');
     });
     evaluateAndRecordAlerts([payload], io).catch(err => {
-      console.error('[alertService bg]', err.message);
+      log.error({ err: err.message, deviceId }, 'alert_service_bg_error');
     });
 
     res.status(201).json({

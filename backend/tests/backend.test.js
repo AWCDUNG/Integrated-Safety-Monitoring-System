@@ -8,7 +8,9 @@ const vm = require('node:vm');
 
 process.env.JWT_SECRET = 'unit_test_jwt_secret_at_least_32_characters_long_2026';
 process.env.DEVICE_API_KEY = 'unit_test_esp32_api_key_secret';
+process.env.LOG_LEVEL = process.env.LOG_LEVEL || 'silent';
 
+const { Writable } = require('node:stream');
 const validate = require('../src/utils/validate');
 const { generateToken, verifyJwt } = require('../src/utils/jwt');
 const { verifyApiKey } = require('../src/middlewares/apiKey');
@@ -556,5 +558,228 @@ describe('12. Kiểm tra mô hình 3 vai trò mới (Admin / Driver / Guest) & 1
     } finally {
       User.exists = origUserExists;
     }
+  });
+});
+
+describe('13. Structured Logging (pino) & Correlation X-Request-Id (logger.js)', () => {
+  const { createLogger, httpLoggerMiddleware } = require('../src/utils/logger');
+
+  it('Xuất log JSON đúng cấu trúc và tự động che giấu thông tin nhạy cảm (redact)', () => {
+    const chunks = [];
+    const dest = new Writable({
+      write(chunk, _enc, cb) {
+        chunks.push(chunk.toString('utf8'));
+        cb();
+      },
+    });
+    const testLog = createLogger(dest, { level: 'info' });
+    testLog.info(
+      {
+        password: 'SuperSecretPassword123',
+        token: 'jwt-secret-token-value',
+        otp: 'AABBCCDD',
+        req: { headers: { authorization: 'Bearer secret123', 'x-api-key': 'esp32-key' } },
+        deviceId: 'EEE01',
+      },
+      'security_redaction_check'
+    );
+
+    const parsed = JSON.parse(chunks.join('').trim());
+    assert.equal(parsed.msg, 'security_redaction_check');
+    assert.equal(parsed.service, 'container-monitoring-backend');
+    assert.equal(parsed.deviceId, 'EEE01');
+    assert.equal(parsed.password, '[REDACTED]');
+    assert.equal(parsed.token, '[REDACTED]');
+    assert.equal(parsed.otp, '[REDACTED]');
+    assert.equal(parsed.req.headers.authorization, '[REDACTED]');
+    assert.equal(parsed.req.headers['x-api-key'], '[REDACTED]');
+  });
+
+  it('httpLoggerMiddleware gán X-Request-Id hợp lệ và gọi onFinish hook kèm duration', () => {
+    let recordedDuration = null;
+    const mw = httpLoggerMiddleware({
+      onFinish: (_req, _res, durationSec) => {
+        recordedDuration = durationSec;
+      },
+    });
+
+    const listeners = {};
+    const res = createMockRes();
+    res.on = (ev, cb) => { listeners[ev] = cb; };
+
+    const req = {
+      method: 'GET',
+      originalUrl: '/api/containers',
+      headers: { 'x-request-id': 'req-trace-99' },
+      ip: '127.0.0.1',
+    };
+    let nextCalled = false;
+    mw(req, res, () => { nextCalled = true; });
+
+    assert.equal(nextCalled, true);
+    assert.equal(req.id, 'req-trace-99');
+    assert.equal(res.headers['X-Request-Id'], 'req-trace-99');
+
+    listeners.finish();
+    assert.ok(typeof recordedDuration === 'number' && recordedDuration >= 0);
+  });
+});
+
+describe('14. Prometheus /metrics & Bảo vệ truy cập Metrics (metrics.js + metricsAuth.js)', () => {
+  const {
+    normalizeRoutePath,
+    recordHttpRequest,
+    recordTelemetryIngest,
+    recordAlertTriggered,
+    setStatusProviders,
+    renderMetrics,
+    getContentType,
+  } = require('../src/services/metrics');
+  const { verifyMetricsAccess } = require('../src/middlewares/metricsAuth');
+
+  it('Chuẩn hóa đường dẫn chứa ObjectId/UUID để tránh bùng nổ cardinality và xuất định dạng Prometheus', async () => {
+    assert.equal(
+      normalizeRoutePath({ originalUrl: '/api/containers/507f1f77bcf86cd799439011?foo=bar' }),
+      '/api/containers/:id'
+    );
+    assert.equal(
+      normalizeRoutePath({ originalUrl: '/api/uploads/550e8400-e29b-41d4-a716-446655440000.png' }),
+      '/api/uploads/:filename'
+    );
+
+    setStatusProviders({
+      getMongoUp: () => true,
+      getRedisUp: () => true,
+      getOnlineUsersCount: async () => 3,
+    });
+    recordHttpRequest({ method: 'GET', originalUrl: '/api/containers/507f1f77bcf86cd799439011' }, { statusCode: 200 }, 0.042);
+    recordTelemetryIngest('EEE01', 'direct');
+    recordAlertTriggered('gas_lpg', 'critical');
+
+    const text = await renderMetrics();
+    assert.match(getContentType(), /text\/plain/);
+    assert.match(text, /container_monitor_http_requests_total\{.*route="\/api\/containers\/:id"/);
+    assert.match(text, /container_monitor_iot_telemetry_ingested_total\{device_id="EEE01",mode="direct"\}/);
+    assert.match(text, /container_monitor_iot_alerts_triggered_total\{type="gas_lpg",severity="critical"\}/);
+    assert.match(text, /container_monitor_dependency_up\{dependency="mongodb"\} 1/);
+    assert.match(text, /container_monitor_socket_online_users 3/);
+  });
+
+  it('Chặn truy cập công cộng qua NGINX không token (401), chặn Driver (403), cho phép nội bộ/METRICS_TOKEN/Admin', async () => {
+    const savedMetricsToken = process.env.METRICS_TOKEN;
+    const savedJwtSecret = process.env.JWT_SECRET;
+    const origUserFindById = User.findById;
+    const origRoleFindById = Role.findById;
+    process.env.METRICS_TOKEN = 'prom_scrape_secret_token_2026_secure';
+    process.env.JWT_SECRET = 'unit_test_jwt_secret_at_least_32_characters_long_2026';
+
+    const adminRoleId = '507f1f77bcf86cd799439072';
+    const driverRoleId = '507f1f77bcf86cd799439071';
+    User.findById = (id) => ({
+      select: () => ({
+        lean: async () => ({
+          _id: id,
+          isActive: true,
+          role: id === 'admin1' ? adminRoleId : driverRoleId,
+        }),
+      }),
+    });
+    Role.findById = (id) => ({
+      select: () => ({
+        lean: async () => ({ name: id === adminRoleId ? 'Admin' : 'Driver' }),
+      }),
+    });
+
+    try {
+      // 1. Request từ Internet đi qua NGINX (có X-Forwarded-For) không có token -> 401
+      const extRes = createMockRes();
+      let extNext = false;
+      await verifyMetricsAccess(
+        { headers: { 'x-forwarded-for': '203.0.113.5' }, socket: { remoteAddress: '172.18.0.2' } },
+        extRes,
+        () => { extNext = true; }
+      );
+      assert.equal(extRes.statusCode, 401);
+      assert.equal(extNext, false);
+
+      // 2. Request từ Internet với token Driver -> 403
+      const driverToken = generateToken('driver1', driverRoleId);
+      const drvRes = createMockRes();
+      let drvNext = false;
+      await verifyMetricsAccess(
+        { headers: { 'x-forwarded-for': '203.0.113.5', authorization: `Bearer ${driverToken}` }, socket: {} },
+        drvRes,
+        () => { drvNext = true; }
+      );
+      assert.equal(drvRes.statusCode, 403);
+      assert.equal(drvNext, false);
+
+      // 3. Request trực tiếp nội bộ Docker/localhost (không qua proxy) -> Allow
+      const intRes = createMockRes();
+      let intNext = false;
+      await verifyMetricsAccess(
+        { headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+        intRes,
+        () => { intNext = true; }
+      );
+      assert.equal(intNext, true);
+
+      // 4. Request qua Internet có METRICS_TOKEN chuẩn -> Allow
+      const tokRes = createMockRes();
+      let tokNext = false;
+      await verifyMetricsAccess(
+        { headers: { 'x-forwarded-for': '203.0.113.5', authorization: `Bearer ${process.env.METRICS_TOKEN}` }, socket: {} },
+        tokRes,
+        () => { tokNext = true; }
+      );
+      assert.equal(tokNext, true);
+
+      // 5. Request qua Internet có JWT Admin -> Allow
+      const adminToken = generateToken('admin1', adminRoleId);
+      const admRes = createMockRes();
+      let admNext = false;
+      await verifyMetricsAccess(
+        { headers: { 'x-forwarded-for': '203.0.113.5', authorization: `Bearer ${adminToken}` }, socket: {} },
+        admRes,
+        () => { admNext = true; }
+      );
+      assert.equal(admNext, true);
+    } finally {
+      User.findById = origUserFindById;
+      Role.findById = origRoleFindById;
+      if (savedMetricsToken === undefined) delete process.env.METRICS_TOKEN;
+      else process.env.METRICS_TOKEN = savedMetricsToken;
+      process.env.JWT_SECRET = savedJwtSecret;
+    }
+  });
+});
+
+describe('15. Socket.IO Presence đa tiến trình & Fallback In-Memory (socketHandlers.js)', () => {
+  const {
+    onlineUsers,
+    markSocketOnline,
+    markSocketOffline,
+    getOnlineUserIds,
+    isUserOnline,
+    cleanupInstancePresence,
+  } = require('../src/services/socketHandlers');
+
+  it('Quản lý đúng trạng thái multi-tab (2 socket cùng 1 user) ở chế độ fallback in-memory', async () => {
+    await cleanupInstancePresence();
+    const first = await markSocketOnline('user_multi_1', 'sock_a');
+    const second = await markSocketOnline('user_multi_1', 'sock_b');
+    assert.equal(first, true);
+    assert.equal(second, false);
+    assert.equal(await isUserOnline('user_multi_1'), true);
+
+    const onlineAfterOneLeft = await markSocketOffline('user_multi_1', 'sock_a');
+    assert.equal(onlineAfterOneLeft, false);
+    assert.equal(await isUserOnline('user_multi_1'), true);
+
+    const allLeft = await markSocketOffline('user_multi_1', 'sock_b');
+    assert.equal(allLeft, true);
+    assert.equal(await isUserOnline('user_multi_1'), false);
+    assert.equal((await getOnlineUserIds()).has('user_multi_1'), false);
+    onlineUsers.clear();
   });
 });
