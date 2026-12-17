@@ -2,6 +2,7 @@
 // Thanh điều hướng nhanh Đội xe — thẻ gọn hiện đại, lọc nhanh trạng thái & tìm kiếm
 import React, { useState, useMemo } from 'react';
 import { Truck, Search, X, Locate, Route, AlertTriangle, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import TelemetrySourceBadge from '../../../components/ui/TelemetrySourceBadge';
 import { getVehicleAlertInfo } from '../../../lib/thresholds';
 
 const DOT_COLOR = {
@@ -139,9 +140,10 @@ export default function VehicleStrip({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <span className={`size-2.5 rounded-full shrink-0 ${DOT_COLOR[level] || DOT_COLOR.unknown}`} />
                   <span className="text-xs font-bold text-slate-900 truncate">{c.code}</span>
+                  <TelemetrySourceBadge data={d} compact />
                 </div>
                 {c.status === 'maintenance' ? (
                   <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">

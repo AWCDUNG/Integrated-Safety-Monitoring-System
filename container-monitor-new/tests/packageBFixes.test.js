@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { toLocalDateInput } from '../src/lib/date.js';
 import { getVehicleAlertInfo, DEFAULTS, saveThresholds } from '../src/lib/thresholds.js';
 import { onResetPersistentState, resetPersistentState, usePersistentState } from '../src/hooks/usePersistentState.js';
+import { isSampleTelemetry } from '../src/lib/telemetry.js';
 
 describe('Package B Fixes — Date TZ, Dynamic Thresholds & State Reset Hooks', () => {
   const storage = new Map();
@@ -54,5 +55,12 @@ describe('Package B Fixes — Date TZ, Dynamic Thresholds & State Reset Hooks', 
     expect(spy).toHaveBeenCalledTimes(1);
     unsub();
     expect(typeof usePersistentState).toBe('function');
+  });
+
+  it('isSampleTelemetry phân biệt đúng dữ liệu mẫu trên RAM với dữ liệu mạch thật', () => {
+    expect(isSampleTelemetry(null)).toBe(false);
+    expect(isSampleTelemetry({ deviceId: 'EEE01', source: 'direct', isSimulated: false })).toBe(false);
+    expect(isSampleTelemetry({ deviceId: 'EEE02', isSimulated: true, source: 'sample' })).toBe(true);
+    expect(isSampleTelemetry({ deviceId: 'EEE03', source: 'sample' })).toBe(true);
   });
 });

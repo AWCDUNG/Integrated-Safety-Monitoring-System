@@ -18,6 +18,7 @@ import {
   Package,
 } from 'lucide-react';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import TelemetrySourceBadge from '../../../components/ui/TelemetrySourceBadge';
 import { AlertPill, RealtimeIndicator } from './SensorWidgets';
 import { useThresholds, fromDeviceAlert, worse } from '../../../lib/thresholds';
 
@@ -166,6 +167,8 @@ export default function CommandCenter({
                     {selectedContainer.deviceId}
                   </span>
                 )}
+
+                <TelemetrySourceBadge data={data} />
 
                 {selectedContainer?.licensePlate && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">

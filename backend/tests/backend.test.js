@@ -934,3 +934,130 @@ describe('16. Bảo mật Gói A — tokenVersion, phân quyền tệp /uploads 
     }
   });
 });
+
+describe('17. Tách dữ liệu mạch thật EEE01 và dữ liệu mẫu RAM không ghi DB (deviceDataCtrl + sampleTelemetry)', () => {
+  it('EEE01 gửi telemetry mặc định không còn nhân bản sang xe khác (0 multiplex)', async () => {
+    const origMultiplex = process.env.MULTIPLEX_DEVICE_ID;
+    const origCreate = DeviceData.create;
+    const origInsertMany = DeviceData.insertMany;
+    const origContainerFind = Container.find;
+    const origContainerFindOne = Container.findOne;
+    const origAlertInsertMany = Alert.insertMany;
+
+    delete process.env.MULTIPLEX_DEVICE_ID;
+    const created = [];
+    let insertManyCalled = 0;
+    const emitted = [];
+
+    DeviceData.create = async (payload) => {
+      const doc = { ...payload, toObject() { return { ...this }; } };
+      created.push(doc);
+      return doc;
+    };
+    DeviceData.insertMany = async () => {
+      insertManyCalled += 1;
+      return [];
+    };
+    Container.find = () => ({ select: () => ({ lean: async () => [{ deviceId: 'EEE01' }, { deviceId: 'EEE02' }] }) });
+    Container.findOne = () => ({ select: () => ({ lean: async () => ({ _id: '507f1f77bcf86cd799439055', code: 'EEE01' }) }) });
+    Alert.insertMany = async () => [];
+
+    const fakeIo = {
+      to: (r1) => ({
+        to: (r2) => ({
+          emit: (ev, payload) => emitted.push({ rooms: [r1, r2], ev, deviceId: payload.deviceId, source: payload.source }),
+        }),
+      }),
+    };
+
+    try {
+      const res = createMockRes();
+      await deviceDataCtrl.postDeviceData(
+        { body: { deviceId: 'EEE01', temperatureIndoor: 29.5, lpgGas: 120 }, app: { get: (k) => (k === 'io' ? fakeIo : null) } },
+        res
+      );
+      assert.equal(res.statusCode, 201);
+      assert.equal(insertManyCalled, 0);
+      assert.equal(created.length, 1);
+      assert.equal(created[0].deviceId, 'EEE01');
+      assert.equal(created[0].source, 'direct');
+      assert.equal(emitted.length, 1);
+      assert.equal(emitted[0].deviceId, 'EEE01');
+      assert.deepEqual(emitted[0].rooms, ['devices:all', 'device:EEE01']);
+    } finally {
+      if (origMultiplex === undefined) delete process.env.MULTIPLEX_DEVICE_ID;
+      else process.env.MULTIPLEX_DEVICE_ID = origMultiplex;
+      DeviceData.create = origCreate;
+      DeviceData.insertMany = origInsertMany;
+      Container.find = origContainerFind;
+      Container.findOne = origContainerFindOne;
+      Alert.insertMany = origAlertInsertMany;
+    }
+  });
+
+  it('Xe chưa có phần cứng (EEE02–EEE06) nhận dữ liệu mẫu khác biệt trên RAM với 0 byte ghi MongoDB, còn EEE01 giữ nguyên thật', async () => {
+    const origFindOne = DeviceData.findOne;
+    const origFind = DeviceData.find;
+    const origAgg = DeviceData.aggregate;
+    const origCreate = DeviceData.create;
+    const origExists = Container.exists;
+    const origCFind = Container.find;
+
+    let writesCount = 0;
+    DeviceData.create = async () => { writesCount += 1; };
+    DeviceData.findOne = () => ({ sort: () => ({ lean: async () => null }) });
+    DeviceData.find = () => ({ sort: () => ({ limit: () => ({ lean: async () => [] }) }) });
+    DeviceData.aggregate = async () => [];
+    Container.exists = async ({ deviceId }) => ['EEE01', 'EEE02', 'EEE03'].includes(deviceId);
+    Container.find = () => ({
+      select: () => ({
+        lean: async () => [{ deviceId: 'EEE01' }, { deviceId: 'EEE02' }, { deviceId: 'EEE03' }, { deviceId: 'EEE06' }],
+      }),
+    });
+
+    try {
+      const adminUser = { id: 'admin1', roleName: 'Admin' };
+
+      // EEE01 là xe thật: chưa gửi gói tin -> trả null thật chứ không giả lập
+      const r1 = createMockRes();
+      await deviceDataCtrl.getLatestData({ query: { deviceId: 'EEE01' }, user: adminUser }, r1);
+      assert.equal(r1.statusCode, 200);
+      assert.equal(r1.body.data, null);
+
+      // EEE02 và EEE03: trả dữ liệu mẫu RAM khác nhau, không ghi MongoDB
+      const r2 = createMockRes();
+      await deviceDataCtrl.getLatestData({ query: { deviceId: 'EEE02' }, user: adminUser }, r2);
+      const r3 = createMockRes();
+      await deviceDataCtrl.getLatestData({ query: { deviceId: 'EEE03' }, user: adminUser }, r3);
+
+      assert.equal(r2.body.data.isSimulated, true);
+      assert.equal(r2.body.data.source, 'sample');
+      assert.equal(r3.body.data.isSimulated, true);
+      assert.notEqual(r2.body.data.latitude, r3.body.data.latitude);
+      assert.notEqual(r2.body.data.lpgGas, r3.body.data.lpgGas);
+
+      // Lịch sử cho EEE02 trả 24 điểm trên RAM
+      const rh = createMockRes();
+      await deviceDataCtrl.getHistoryData({ query: { deviceId: 'EEE02', limit: '60' }, user: adminUser }, rh);
+      assert.equal(rh.statusCode, 200);
+      assert.equal(rh.body.count, 24);
+      assert.equal(rh.body.data[0].isSimulated, true);
+
+      // getAllDevicesLatest trả 3 xe mẫu (EEE02, EEE03, EEE06), bỏ qua EEE01 rỗng
+      const rall = createMockRes();
+      await deviceDataCtrl.getAllDevicesLatest({ user: adminUser }, rall);
+      assert.equal(rall.statusCode, 200);
+      assert.equal(rall.body.count, 3);
+      assert.deepEqual(rall.body.data.map((d) => d.deviceId), ['EEE02', 'EEE03', 'EEE06']);
+      assert.equal(rall.body.data.find((d) => d.deviceId === 'EEE06').speed, 0);
+      assert.equal(writesCount, 0);
+    } finally {
+      DeviceData.findOne = origFindOne;
+      DeviceData.find = origFind;
+      DeviceData.aggregate = origAgg;
+      DeviceData.create = origCreate;
+      Container.exists = origExists;
+      Container.find = origCFind;
+    }
+  });
+});

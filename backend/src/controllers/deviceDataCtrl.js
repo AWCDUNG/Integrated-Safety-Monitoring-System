@@ -8,11 +8,19 @@ const { recordTelemetryIngest } = require('../services/metrics');
 const { toInt } = require('../utils/validate');
 const { createModuleLogger, createServerError } = require('../utils/logger');
 
+const {
+  isHardwareDevice,
+  isSampleFallbackEnabled,
+  buildSampleLatest,
+  buildSampleHistory,
+} = require('../services/sampleTelemetry');
+
 const log = createModuleLogger('deviceDataCtrl');
 
 const TTL_LATEST = 30;
 const TTL_CONTAINER_IDS = 60;
-const MULTIPLEX_ID = process.env.MULTIPLEX_DEVICE_ID || 'EEE01';
+// Tắt nhân bản mặc định: chỉ bật multiplex khi chủ động đặt MULTIPLEX_DEVICE_ID trong .env
+const getMultiplexId = () => (process.env.MULTIPLEX_DEVICE_ID || '').trim();
 
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const isDeviceId = (v) => typeof v === 'string' && DEVICE_ID_RE.test(v);
@@ -128,11 +136,12 @@ exports.postDeviceData = async (req, res) => {
 
     const io = req.app.get('io');
     const base = { ...sanitize(req.body), timestamp: new Date() };
+    const multiplexId = getMultiplexId();
 
-    // ----- Multiplex: nhân bản dữ liệu mạch thật cho mọi xe active (demo) -----
-    if (deviceId === MULTIPLEX_ID) {
+    // ----- Multiplex: chỉ bật khi chủ động cấu hình MULTIPLEX_DEVICE_ID -----
+    if (multiplexId && deviceId === multiplexId) {
       const deviceIds = await getActiveContainerDeviceIds();
-      const payloads = deviceIds.map(dId => ({ ...base, deviceId: dId }));
+      const payloads = deviceIds.map(dId => ({ ...base, deviceId: dId, source: 'multiplex' }));
 
       recordTelemetryIngest(deviceId, 'multiplex');
       payloads.forEach(p => emitDevice(io, p));
@@ -147,12 +156,12 @@ exports.postDeviceData = async (req, res) => {
 
       return res.status(201).json({
         status: 'success',
-        message: `Đã phát real-time và lưu dữ liệu từ ${MULTIPLEX_ID} cho ${payloads.length} xe`
+        message: `Đã phát real-time và lưu dữ liệu từ ${multiplexId} cho ${payloads.length} xe`
       });
     }
 
-    // ----- Thiết bị thường -----
-    const payload = { ...base, deviceId };
+    // ----- Thiết bị thường (chỉ lưu đúng 1 xe gửi lên) -----
+    const payload = { ...base, deviceId, source: 'direct', isSimulated: false };
     recordTelemetryIngest(deviceId, 'direct');
     emitDevice(io, payload);
     await redisSet(`latest:${deviceId}`, payload, TTL_LATEST);
@@ -182,15 +191,32 @@ exports.getLatestData = async (req, res) => {
       return fail(res, 403, 'Bạn không có quyền xem thiết bị này!');
     }
 
+    const hardware = isHardwareDevice(deviceId);
+    const useSample = !hardware && isSampleFallbackEnabled();
+
     const cacheKey = `latest:${deviceId}`;
     const cached = await redisGet(cacheKey);
-    if (cached && cached._empty) {
+    if (cached && cached._useSample) {
+      if (useSample) {
+        return res.json({ status: 'success', data: buildSampleLatest(deviceId), _cache: 'SAMPLE_RAM' });
+      }
+    } else if (cached && cached._empty) {
+      if (useSample && (await Container.exists({ deviceId }))) {
+        await redisSet(cacheKey, { _useSample: true }, TTL_LATEST);
+        return res.json({ status: 'success', data: buildSampleLatest(deviceId), _cache: 'SAMPLE_RAM' });
+      }
       return res.json({ status: 'success', data: null, message: `Chưa có dữ liệu từ ${deviceId}`, _cache: 'HIT' });
+    } else if (cached && (hardware || cached.source === 'direct')) {
+      return res.json({ status: 'success', data: cached, _cache: 'HIT' });
     }
-    if (cached) return res.json({ status: 'success', data: cached, _cache: 'HIT' });
 
-    const latest = await DeviceData.findOne({ deviceId }).sort({ timestamp: -1 }).lean();
+    const query = hardware ? { deviceId } : { deviceId, source: 'direct' };
+    const latest = await DeviceData.findOne(query).sort({ timestamp: -1 }).lean();
     if (!latest) {
+      if (useSample && (await Container.exists({ deviceId }))) {
+        await redisSet(cacheKey, { _useSample: true }, TTL_LATEST);
+        return res.json({ status: 'success', data: buildSampleLatest(deviceId), _cache: 'SAMPLE_RAM' });
+      }
       await redisSet(cacheKey, { _empty: true }, TTL_LATEST);
       return res.json({ status: 'success', data: null, message: `Chưa có dữ liệu từ ${deviceId}` });
     }
@@ -213,8 +239,17 @@ exports.getHistoryData = async (req, res) => {
       return fail(res, 403, 'Bạn không có quyền xem thiết bị này!');
     }
 
+    const hardware = isHardwareDevice(deviceId);
+    const useSample = !hardware && isSampleFallbackEnabled();
     const limit = toInt(req.query.limit, 50, 1, 500);
-    const history = await DeviceData.find({ deviceId }).sort({ timestamp: -1 }).limit(limit).lean();
+
+    const query = hardware ? { deviceId } : { deviceId, source: 'direct' };
+    const history = await DeviceData.find(query).sort({ timestamp: -1 }).limit(limit).lean();
+
+    if (history.length === 0 && useSample && (await Container.exists({ deviceId }))) {
+      const sampleRows = buildSampleHistory(deviceId, limit);
+      return res.json({ status: 'success', count: sampleRows.length, data: sampleRows, _source: 'sample-ram' });
+    }
 
     res.json({ status: 'success', count: history.length, data: history });
   } catch (error) {
@@ -230,21 +265,43 @@ exports.getAllDevicesLatest = async (req, res) => {
     const deviceIds = await getAllContainerDeviceIds();
     if (!deviceIds.length) return res.json({ status: 'success', count: 0, data: [] });
 
+    const useSample = isSampleFallbackEnabled();
     const cachedItems = await redisMGet(deviceIds.map(dId => `latest:${dId}`));
 
     const result = [];
     const missingIds = [];
     deviceIds.forEach((dId, idx) => {
       const hit = cachedItems && cachedItems[idx];
-      if (hit && hit._empty) return;
-      if (hit) result.push(hit);
-      else missingIds.push(dId);
+      const hardware = isHardwareDevice(dId);
+      if (hit && hit._useSample) {
+        if (!hardware && useSample) result.push(buildSampleLatest(dId));
+        else missingIds.push(dId);
+        return;
+      }
+      if (hit && hit._empty) {
+        if (!hardware && useSample) {
+          result.push(buildSampleLatest(dId));
+          redisSet(`latest:${dId}`, { _useSample: true }, TTL_LATEST).catch(() => {});
+        }
+        return;
+      }
+      if (hit && (hardware || hit.source === 'direct')) {
+        result.push(hit);
+      } else {
+        missingIds.push(dId);
+      }
     });
 
     if (missingIds.length) {
+      const hardwareMissing = missingIds.filter(isHardwareDevice);
+      const otherMissing = missingIds.filter((dId) => !isHardwareDevice(dId));
+      const matchOr = [];
+      if (hardwareMissing.length) matchOr.push({ deviceId: { $in: hardwareMissing } });
+      if (otherMissing.length) matchOr.push({ deviceId: { $in: otherMissing }, source: 'direct' });
+
       // Gộp N truy vấn findOne thành 1 truy vấn aggregate duy nhất trên index { deviceId: 1, timestamp: -1 }
       const aggRows = await DeviceData.aggregate([
-        { $match: { deviceId: { $in: missingIds } } },
+        { $match: matchOr.length === 1 ? matchOr[0] : { $or: matchOr } },
         { $sort: { deviceId: 1, timestamp: -1 } },
         { $group: { _id: '$deviceId', doc: { $first: '$$ROOT' } } },
       ]);
@@ -257,7 +314,12 @@ exports.getAllDevicesLatest = async (req, res) => {
       });
       missingIds.forEach((dId) => {
         if (!foundSet.has(dId)) {
-          redisSet(`latest:${dId}`, { _empty: true }, TTL_LATEST).catch(() => {});
+          if (!isHardwareDevice(dId) && useSample) {
+            result.push(buildSampleLatest(dId));
+            redisSet(`latest:${dId}`, { _useSample: true }, TTL_LATEST).catch(() => {});
+          } else {
+            redisSet(`latest:${dId}`, { _empty: true }, TTL_LATEST).catch(() => {});
+          }
         }
       });
     }

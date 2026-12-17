@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Truck, Route, MessageCircle, Gauge, Thermometer, Droplets, Flame } from 'lucide-react';
+import { isSampleTelemetry } from '../../../lib/telemetry';
 
 /* ────────────────────────────────────────────────────────────
  * 1. Map Controller — flyTo + fitBounds + invalidateSize khi đổi fullscreen
@@ -132,6 +133,10 @@ export function EnhancedPopup({ container, data: d, onRoute, onChat }) {
           <span style={{ color: '#94a3b8' }}>Tọa độ</span>
           <span style={{ fontWeight: 600, color: '#475569', fontFamily: 'Space Mono, monospace', fontSize: 10 }}>
             {d?.latitude?.toFixed(5)}, {d?.longitude?.toFixed(5)}
+          </span>
+          <span style={{ color: '#94a3b8' }}>Nguồn</span>
+          <span style={{ fontWeight: 700, color: isSampleTelemetry(d) ? '#4338ca' : '#047857' }}>
+            {isSampleTelemetry(d) ? 'Dữ liệu mẫu' : 'Mạch ESP32 thật'}
           </span>
         </div>
       </div>

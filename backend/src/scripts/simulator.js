@@ -3,9 +3,9 @@
 // Lệnh: node src/scripts/simulator.js
 // Dùng Ctrl+C để dừng
 
-// Giả lập 5 thiết bị EEE02–06 gửi dữ liệu qua POST /api/device-data
+// Giả lập 5 thiết bị EEE02–06 gửi dữ liệu chủ động qua POST /api/device-data (khi cần kiểm thử stream Socket.IO đa xe)
 // Lệnh: node src/scripts/simulator.js   (Ctrl+C để dừng)
-// ⚠️ Không chạy cùng lúc với mạch thật EEE01 (server nhân bản EEE01 cho mọi xe → đè dữ liệu)
+// Mặc định server đã tắt nhân bản EEE01 và tự cấp dữ liệu mẫu trên RAM cho EEE02–06 khi không chạy script này.
 require('dotenv').config();
 const axios = require('axios');
 

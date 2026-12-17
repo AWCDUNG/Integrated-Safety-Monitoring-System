@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const deviceDataSchema = new mongoose.Schema({
   // ===== THIẾT BỊ =====
   deviceId: { type: String, required: true },  // VD: "EEE01" (được bao phủ bởi compound index { deviceId: 1, timestamp: -1 })
+  source:   { type: String, enum: ['direct', 'multiplex'], default: 'direct' },
 
   // ===== MÔI TRƯỜNG (DHT11/DHT22) =====
   temperatureIndoor: { type: Number, default: null }, // °C (null nếu cảm biến lỗi)

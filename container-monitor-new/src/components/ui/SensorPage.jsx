@@ -13,6 +13,7 @@ import {
   Hash,
 } from 'lucide-react';
 import { useSocket } from '@/contexts/SocketContext';
+import TelemetrySourceBadge from './TelemetrySourceBadge';
 
 export default function SensorPage({
   icon,
@@ -93,6 +94,7 @@ export default function SensorPage({
                       <Cpu className="size-3" />
                       {currentContainer.deviceId}
                     </span>
+                    <TelemetrySourceBadge data={data} />
                     {currentContainer.licensePlate && (
                       <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                         <Hash className="size-3 text-slate-400" />
