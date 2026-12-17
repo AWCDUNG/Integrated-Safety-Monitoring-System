@@ -6,8 +6,17 @@ import L from 'leaflet';
 import {
   routeOriginIcon,
   routeDestIcon,
-  sharpTurnIcon,
+  createCautionIcon,
 } from '../../pages/dashboard/components/mapIcons';
+
+const CAUTION_ADVICE = {
+  slow: { titleCls: 'text-orange-600', hint: 'Lưu thông chậm theo dữ liệu bản đồ — dễ ùn ứ giờ cao điểm' },
+  narrow: { titleCls: 'text-violet-700', hint: 'Đường nhỏ hẹp — chú ý khoảng hở & bán kính quay đầu' },
+  merge: { titleCls: 'text-sky-700', hint: 'Quan sát điểm mù hai bên khi nhập hoặc tách làn' },
+  uturn: { titleCls: 'text-rose-600', hint: 'Giảm tốc tối đa khi quay đầu container dài' },
+  roundabout: { titleCls: 'text-amber-600', hint: 'Giảm tốc, giữ làn ngoài khi vào vòng xuyến' },
+  sharp: { titleCls: 'text-amber-600', hint: 'Giảm tốc độ để tránh lực nghiêng thùng hàng' },
+};
 
 export default function RoutePlannerMapLayer({
   origin,
@@ -174,18 +183,21 @@ export default function RoutePlannerMapLayer({
         </>
       )}
 
-      {/* 3. Các điểm lưu ý cua gấp / vòng xuyến dọc theo tuyến đang chọn */}
-      {selectedRoute?.cautionPoints?.map((pt, idx) => (
-        <Marker key={`caution-${idx}`} position={[pt.lat, pt.lng]} icon={sharpTurnIcon}>
-          <Popup className="premium-popup">
-            <div className="text-xs font-sans min-w-[180px]">
-              <div className="font-bold text-amber-600 mb-0.5">⚠ Điểm lưu ý: {pt.type}</div>
-              <div className="text-slate-700">{pt.detail}</div>
-              <div className="text-[10px] text-slate-400 mt-1">Giảm tốc độ để tránh lực nghiêng thùng hàng</div>
-            </div>
-          </Popup>
-        </Marker>
-      ))}
+      {/* 3. Các điểm lưu ý cua gấp, vòng xuyến, đoạn đi chậm, đường hẹp, nhập làn dọc theo tuyến */}
+      {selectedRoute?.cautionPoints?.map((pt, idx) => {
+        const meta = CAUTION_ADVICE[pt.kind] || CAUTION_ADVICE.sharp;
+        return (
+          <Marker key={`caution-${idx}`} position={[pt.lat, pt.lng]} icon={createCautionIcon(pt.kind)}>
+            <Popup className="premium-popup">
+              <div className="text-xs font-sans min-w-[190px]">
+                <div className={`font-bold mb-0.5 ${meta.titleCls}`}>⚠ {pt.type}</div>
+                <div className="text-slate-700">{pt.detail}</div>
+                <div className="text-[10px] text-slate-400 mt-1">{meta.hint}</div>
+              </div>
+            </Popup>
+          </Marker>
+        );
+      })}
 
       {/* 4. Ghim Điểm xuất phát (A) */}
       {origin && typeof origin.lat === 'number' && typeof origin.lng === 'number' && (

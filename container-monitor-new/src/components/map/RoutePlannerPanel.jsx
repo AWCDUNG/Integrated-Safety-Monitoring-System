@@ -539,6 +539,26 @@ export default function RoutePlannerPanel({
                         )}
                       </div>
 
+                      {(r.roadHazardCount > 0 || r.slowPct >= 20 || r.mergeRamps >= 2) && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {r.roadHazardCount > 0 && (
+                            <span className="inline-flex items-center rounded-md bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                              {r.roadHazardCount} sự cố trên tuyến
+                            </span>
+                          )}
+                          {r.slowPct >= 20 && (
+                            <span className="inline-flex items-center rounded-md bg-orange-50 border border-orange-200 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700">
+                              ~{r.slowPct}% đoạn đi chậm
+                            </span>
+                          )}
+                          {r.mergeRamps >= 2 && (
+                            <span className="inline-flex items-center rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                              {r.mergeRamps} điểm nhập/tách làn
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {/* 4 Chỉ số kỹ thuật */}
                       <div className="mt-2 grid grid-cols-4 gap-1.5 rounded-lg border border-slate-200/80 bg-white px-2 py-1.5 text-center">
                         <div>

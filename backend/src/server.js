@@ -27,6 +27,7 @@ const maintenanceRoutes = require('./routes/maintenance');
 const scheduleRoutes = require('./routes/schedule');
 const reportRoutes = require('./routes/report');
 const uploadRoutes = require('./routes/upload');
+const roadHazardRoutes = require('./routes/roadHazard');
 const { serveFile, cleanupExpiredUploads } = require('./controllers/uploadCtrl');
 
 const log = createModuleLogger('server');
@@ -132,6 +133,7 @@ app.use('/api/maintenance', apiLimiter, maintenanceRoutes);
 app.use('/api/schedules', apiLimiter, scheduleRoutes);
 app.use('/api/reports', apiLimiter, reportRoutes);
 app.use('/api/uploads', apiLimiter, uploadRoutes);
+app.use('/api/road-hazards', apiLimiter, roadHazardRoutes);
 app.get('/uploads/:filename', apiLimiter, verifyToken, serveFile);
 app.use('/api/device-data', deviceDataRoutes);
 

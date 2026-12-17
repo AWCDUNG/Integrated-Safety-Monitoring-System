@@ -19,8 +19,10 @@ const Role = require('../src/models/role');
 const DeviceData = require('../src/models/deviceData');
 const Container = require('../src/models/container');
 const Alert = require('../src/models/alert');
+const RoadHazard = require('../src/models/roadHazard');
 const authMiddleware = require('../src/middlewares/auth');
 const deviceDataCtrl = require('../src/controllers/deviceDataCtrl');
+const roadHazardCtrl = require('../src/controllers/roadHazardCtrl');
 const uploadCtrl = require('../src/controllers/uploadCtrl');
 const { sendEmailOTP } = require('../src/services/email');
 
@@ -1066,6 +1068,91 @@ describe('17. Tách dữ liệu mạch thật EEE01 và dữ liệu mẫu RAM kh
       DeviceData.create = origCreate;
       Container.exists = origExists;
       Container.find = origCFind;
+    }
+  });
+});
+
+describe('18. Điểm cảnh báo sự cố giao thông trên tuyến (roadHazardCtrl)', () => {
+  it('Tạo cảnh báo kẹt xe hợp lệ, từ chối tọa độ (0,0) và kiểm soát giới hạn của Driver', async () => {
+    const origCount = RoadHazard.countDocuments;
+    const origCreate = RoadHazard.create;
+    const origUserFindById = User.findById;
+
+    const emitted = [];
+    const fakeIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+    User.findById = () => ({ select: () => ({ lean: async () => ({ name: 'Tài xế A' }) }) });
+    RoadHazard.countDocuments = async () => 0;
+    RoadHazard.create = async (doc) => ({ _id: '507f1f77bcf86cd7994390dd', ...doc, toObject() { return { ...this }; } });
+
+    try {
+      const badRes = createMockRes();
+      await roadHazardCtrl.createRoadHazard(
+        { user: { id: 'driver1', roleName: 'Driver' }, body: { latitude: 0, longitude: 0 }, app: { get: () => fakeIo } },
+        badRes
+      );
+      assert.equal(badRes.statusCode, 400);
+
+      const okRes = createMockRes();
+      await roadHazardCtrl.createRoadHazard(
+        {
+          user: { id: 'driver1', roleName: 'Driver' },
+          body: { category: 'congestion', severity: 'danger', title: 'Kẹt xe Ngã tư Thủ Đức', latitude: 10.848, longitude: 106.772, durationHours: 3 },
+          app: { get: (k) => (k === 'io' ? fakeIo : null) },
+        },
+        okRes
+      );
+      assert.equal(okRes.statusCode, 201);
+      assert.equal(okRes.body.data.category, 'congestion');
+      assert.equal(okRes.body.data.severity, 'danger');
+      assert.equal(emitted.length, 1);
+      assert.equal(emitted[0].ev, 'roadHazard:updated');
+
+      RoadHazard.countDocuments = async () => 5;
+      const limitRes = createMockRes();
+      await roadHazardCtrl.createRoadHazard(
+        {
+          user: { id: 'driver1', roleName: 'Driver' },
+          body: { category: 'congestion', latitude: 10.85, longitude: 106.77 },
+          app: { get: () => fakeIo },
+        },
+        limitRes
+      );
+      assert.equal(limitRes.statusCode, 429);
+    } finally {
+      RoadHazard.countDocuments = origCount;
+      RoadHazard.create = origCreate;
+      User.findById = origUserFindById;
+    }
+  });
+
+  it('resolveRoadHazard chặn tài xế khác gỡ điểm nhưng cho phép chủ báo cáo hoặc Admin', async () => {
+    const origFindById = RoadHazard.findById;
+    const origUpdate = RoadHazard.findByIdAndUpdate;
+    const emitted = [];
+    const fakeIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    RoadHazard.findById = () => ({ select: () => ({ lean: async () => ({ _id: '507f1f77bcf86cd7994390dd', reportedBy: 'driver1', status: 'active' }) }) });
+    RoadHazard.findByIdAndUpdate = () => ({ lean: async () => ({ _id: '507f1f77bcf86cd7994390dd', status: 'resolved' }) });
+
+    try {
+      const otherDriverRes = createMockRes();
+      await roadHazardCtrl.resolveRoadHazard(
+        { params: { id: '507f1f77bcf86cd7994390dd' }, user: { id: 'driver2', roleName: 'Driver' }, app: { get: () => fakeIo } },
+        otherDriverRes
+      );
+      assert.equal(otherDriverRes.statusCode, 403);
+
+      const ownerRes = createMockRes();
+      await roadHazardCtrl.resolveRoadHazard(
+        { params: { id: '507f1f77bcf86cd7994390dd' }, user: { id: 'driver1', roleName: 'Driver' }, app: { get: (k) => (k === 'io' ? fakeIo : null) } },
+        ownerRes
+      );
+      assert.equal(ownerRes.statusCode, 200);
+      assert.equal(ownerRes.body.data.status, 'resolved');
+      assert.equal(emitted.length, 1);
+    } finally {
+      RoadHazard.findById = origFindById;
+      RoadHazard.findByIdAndUpdate = origUpdate;
     }
   });
 });

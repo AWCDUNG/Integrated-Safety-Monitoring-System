@@ -121,3 +121,81 @@ export const sharpTurnIcon = L.divIcon({
   iconAnchor: [11, 11],
   popupAnchor: [0, -10],
 });
+
+const CAUTION_STYLE_MAP = {
+  slow: { bg: '#fff7ed', stroke: '#ea580c', fg: '#c2410c', text: '~' },
+  narrow: { bg: '#f5f3ff', stroke: '#7c3aed', fg: '#6d28d9', text: 'H' },
+  merge: { bg: '#f0f9ff', stroke: '#0284c7', fg: '#0369a1', text: 'Y' },
+  uturn: { bg: '#fef2f2', stroke: '#dc2626', fg: '#b91c1c', text: 'U' },
+  roundabout: { bg: '#fffbeb', stroke: '#d97706', fg: '#b45309', text: 'O' },
+  sharp: { bg: '#fffbeb', stroke: '#f59e0b', fg: '#d97706', text: '!' },
+};
+
+const cautionIconCache = new Map();
+export function createCautionIcon(kind = 'sharp') {
+  const k = CAUTION_STYLE_MAP[kind] ? kind : 'sharp';
+  if (cautionIconCache.has(k)) return cautionIconCache.get(k);
+  const st = CAUTION_STYLE_MAP[k];
+  const icon = L.divIcon({
+    html: `
+      <svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="11" cy="11" r="9.5" fill="${st.bg}" stroke="${st.stroke}" stroke-width="2"/>
+        <text x="11" y="14.5" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="11" fill="${st.fg}">${st.text}</text>
+      </svg>
+    `,
+    className: 'truck-marker-svg',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    popupAnchor: [0, -10],
+  });
+  cautionIconCache.set(k, icon);
+  return icon;
+}
+
+const ROAD_HAZARD_COLORS = {
+  congestion: '#ea580c',
+  accident: '#dc2626',
+  flood: '#0284c7',
+  construction: '#d97706',
+  weight_limit: '#7c3aed',
+};
+
+const ROAD_HAZARD_CODE = {
+  congestion: 'K',
+  accident: '!',
+  flood: '~',
+  construction: 'T',
+  weight_limit: 'C',
+};
+
+const roadHazardIconCache = new Map();
+export function createRoadHazardIcon(severity = 'warning', category = 'congestion') {
+  const cat = ROAD_HAZARD_COLORS[category] ? category : 'congestion';
+  const sev = severity === 'danger' ? 'danger' : 'warning';
+  const cacheKey = `${sev}:${cat}`;
+  if (roadHazardIconCache.has(cacheKey)) return roadHazardIconCache.get(cacheKey);
+
+  const color = ROAD_HAZARD_COLORS[cat];
+  const glyph = ROAD_HAZARD_CODE[cat] || '!';
+  const pulse =
+    sev === 'danger'
+      ? `<circle cx="18" cy="15" r="14" fill="none" stroke="${color}" stroke-width="2" opacity="0.45"><animate attributeName="r" from="10" to="17" dur="1.4s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.65" to="0" dur="1.4s" repeatCount="indefinite"/></circle>`
+      : '';
+
+  const icon = L.divIcon({
+    html: `
+      <svg width="36" height="42" viewBox="0 0 36 42" xmlns="http://www.w3.org/2000/svg">
+        ${pulse}
+        <path d="M18 40 C18 40 31 26 31 15 A13 13 0 1 0 5 15 C5 26 18 40 18 40 Z" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>
+        <circle cx="18" cy="15" r="7.5" fill="#ffffff" opacity="0.95"/>
+        <text x="18" y="18.5" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="900" font-size="11" fill="${color}">${glyph}</text>
+      </svg>
+    `,
+    className: 'truck-marker-svg',
+    iconSize: [36, 42],
+    iconAnchor: [18, 40],
+    popupAnchor: [0, -36],
+  });
+  roadHazardIconCache.set(cacheKey, icon);
+  return icon;
+}

@@ -25,6 +25,7 @@ import {
   Download,
   LocateFixed,
   Clock,
+  AlertOctagon,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
@@ -38,6 +39,7 @@ import { useSocket } from '../../contexts/SocketContext';
 import { FitAllMarkers } from '../dashboard/components/MapComponents';
 import { createTruckIcon, routeOriginIcon, userLocationIcon } from '../dashboard/components/mapIcons';
 import { getVehicleAlertInfo, useThresholds } from '../../lib/thresholds';
+import { buildRouteHazardPoints } from '../../lib/roadHazardMeta';
 import { downloadCsvFile } from '../../lib/csv';
 import {
   isValidGpsCoord,
@@ -47,8 +49,11 @@ import {
   getTrailWindowFromIso,
 } from '../../lib/gpsTrail';
 import useSafeRoutePlanner from '../../hooks/useSafeRoutePlanner';
+import useRoadHazards from '../../hooks/useRoadHazards';
 import RoutePlannerPanel from '../../components/map/RoutePlannerPanel';
 import RoutePlannerMapLayer from '../../components/map/RoutePlannerMapLayer';
+import RoadHazardsLayer from '../../components/map/RoadHazardsLayer';
+import ReportHazardModal from '../../components/map/ReportHazardModal';
 
 const TILES = {
   google: {
@@ -160,6 +165,9 @@ const GPSTrackingPage = () => {
   const [fitTrigger, setFitTrigger] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [reportPickMode, setReportPickMode] = useState(false);
+  const [pendingReportCoord, setPendingReportCoord] = useState(null);
+  const roadHazardsCtrl = useRoadHazards();
 
   const selectedDeviceRef = useRef('');
   const allDevicesRef = useRef([]);
@@ -196,32 +204,43 @@ const GPSTrackingPage = () => {
     [hasValidCoord, lat, lng, currentCode, selectedDevice]
   );
 
-  const hazardPoints = useMemo(() => {
-    const pts = [];
-    for (const { container: c, data: d } of allDevicesData) {
-      if (!c || !isValidGpsCoord(d?.latitude, d?.longitude)) continue;
-      if (c.deviceId === selectedDevice) continue;
-      const { level } = getVehicleAlertInfo(d, thresholdValues);
-      if (level === 'danger' || level === 'warning') {
-        pts.push({ lat: d.latitude, lng: d.longitude, label: c.code, level });
-      }
-    }
-    return pts;
-  }, [allDevicesData, selectedDevice, thresholdValues]);
+  const hazardPoints = useMemo(
+    () =>
+      buildRouteHazardPoints({
+        allDevicesData,
+        excludeDeviceId: selectedDevice,
+        thresholdValues,
+        roadHazards: roadHazardsCtrl.hazards,
+      }),
+    [allDevicesData, selectedDevice, thresholdValues, roadHazardsCtrl.hazards]
+  );
 
   const planner = useSafeRoutePlanner({
     vehicleCoord,
     hazardPoints,
   });
 
+  const effectiveReportPickMode = reportPickMode && !planner.pickMode;
+
   useEffect(() => {
-    if (!isFullscreen || planner.pickMode) return;
+    if (!planner.pickMode) return;
+    queueMicrotask(() => setReportPickMode(false));
+  }, [planner.pickMode]);
+
+  useEffect(() => {
+    if (!isFullscreen && !effectiveReportPickMode) return;
+    if (planner.pickMode || pendingReportCoord) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
+      if (e.key !== 'Escape') return;
+      if (effectiveReportPickMode) {
+        setReportPickMode(false);
+        return;
+      }
+      if (isFullscreen) setIsFullscreen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen, planner.pickMode]);
+  }, [isFullscreen, planner.pickMode, effectiveReportPickMode, pendingReportCoord]);
 
   useEffect(() => {
     let cancelled = false;
@@ -629,6 +648,50 @@ const GPSTrackingPage = () => {
               )}
             </button>
 
+            {roadHazardsCtrl.canReport ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !effectiveReportPickMode;
+                  if (next) {
+                    planner.setPickMode(null);
+                    setFollowVehicle(false);
+                  }
+                  setReportPickMode(next);
+                }}
+                title="Chấm điểm kẹt xe, tai nạn, ngập nước hoặc cấm tải lên bản đồ"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  effectiveReportPickMode
+                    ? 'border-orange-600 bg-orange-600 text-white shadow-2xs animate-pulse'
+                    : 'border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100'
+                }`}
+              >
+                <AlertOctagon className="size-3.5" />
+                <span className="hidden sm:inline">
+                  {effectiveReportPickMode ? 'Đang chọn điểm...' : 'Báo sự cố đường'}
+                </span>
+                {roadHazardsCtrl.hazards.length > 0 && (
+                  <span
+                    className={`rounded px-1.5 py-0.2 font-mono text-[10px] ${
+                      effectiveReportPickMode ? 'bg-white/25 text-white' : 'bg-orange-600 text-white'
+                    }`}
+                  >
+                    {roadHazardsCtrl.hazards.length}
+                  </span>
+                )}
+              </button>
+            ) : (
+              roadHazardsCtrl.hazards.length > 0 && (
+                <span
+                  title="Số điểm sự cố giao thông đang được ghi nhận trên bản đồ"
+                  className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-700"
+                >
+                  <AlertOctagon className="size-3.5" />
+                  <span>{roadHazardsCtrl.hazards.length} sự cố</span>
+                </span>
+              )
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -834,6 +897,21 @@ const GPSTrackingPage = () => {
               : 'relative w-full h-[calc(100vh-11rem)] min-h-[560px] bg-slate-100'
           }
         >
+          {/* Nhắc thao tác khi đang bật chế độ chấm báo sự cố */}
+          {effectiveReportPickMode && (
+            <div className="pointer-events-auto absolute top-3.5 left-1/2 -translate-x-1/2 z-[1050] flex items-center gap-2 rounded-full border border-orange-300 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-orange-800 shadow-lg backdrop-blur-md">
+              <AlertOctagon className="size-3.5 text-orange-600 shrink-0" />
+              <span>Chạm vào vị trí sự cố trên bản đồ</span>
+              <button
+                type="button"
+                onClick={() => setReportPickMode(false)}
+                className="rounded-full bg-orange-100 hover:bg-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-800 cursor-pointer"
+              >
+                Hủy
+              </button>
+            </div>
+          )}
+
           {/* Ngăn kéo Lập lộ trình an toàn A → B */}
           <RoutePlannerPanel
             planner={planner}
@@ -889,7 +967,7 @@ const GPSTrackingPage = () => {
               center={hasValidCoord ? mapCenter : null}
               focusKey={selectedDevice}
               isFullscreen={isFullscreen}
-              followActive={followVehicle && !isReplaying && !planner.isOpen && !planner.pickMode}
+              followActive={followVehicle && !isReplaying && !planner.isOpen && !planner.pickMode && !effectiveReportPickMode}
               onUserDrag={() => setFollowVehicle(false)}
               trailPositions={trailPositions}
               fitTrailSeq={fitTrailSeq}
@@ -910,6 +988,18 @@ const GPSTrackingPage = () => {
               onSelectRoute={planner.selectRoute || planner.setSelectedRouteId}
               onDragOrigin={planner.handleDragOrigin}
               onDragDestination={planner.handleDragDestination}
+            />
+
+            {/* Lớp sự cố giao thông trực tuyến (Mức 2) & chọn tọa độ báo kẹt xe / tai nạn */}
+            <RoadHazardsLayer
+              hazards={roadHazardsCtrl.hazards}
+              reportPickMode={effectiveReportPickMode}
+              onPickLocation={(lat, lng) => {
+                setReportPickMode(false);
+                setPendingReportCoord({ lat, lng });
+              }}
+              canResolveHazard={roadHazardsCtrl.canResolveHazard}
+              onResolveHazard={roadHazardsCtrl.resolveHazard}
             />
 
             {/* Vệt lộ trình lịch sử thực tế của xe */}
@@ -976,6 +1066,12 @@ const GPSTrackingPage = () => {
                   icon={icon}
                   eventHandlers={{
                     click: (e) => {
+                      if (effectiveReportPickMode) {
+                        L.DomEvent.stopPropagation(e);
+                        setReportPickMode(false);
+                        setPendingReportCoord({ lat: d.latitude, lng: d.longitude });
+                        return;
+                      }
                       if (planner.pickMode) {
                         L.DomEvent.stopPropagation(e);
                         planner.handleMapPick(d.latitude, d.longitude);
@@ -1023,6 +1119,12 @@ const GPSTrackingPage = () => {
           </MapContainer>
         </div>
       </div>
+
+      <ReportHazardModal
+        coord={pendingReportCoord}
+        onClose={() => setPendingReportCoord(null)}
+        onSubmit={roadHazardsCtrl.createHazard}
+      />
     </section>
   );
 };

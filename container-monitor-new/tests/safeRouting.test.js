@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { buildRouteHazardPoints } from '../src/lib/roadHazardMeta.js';
 import {
   HAZMAT_PRESETS,
   haversineKm,
@@ -207,5 +208,147 @@ describe('safeRouting.js — Động cơ định tuyến an toàn hàng nguy hi�
     const matches = await searchPlacesVN('Địa điểm test');
     expect(matches).toHaveLength(1);
     expect(matches[0].name).toBe('Good');
+  });
+
+  it('Mức 1: phát hiện đoạn đi chậm (<22 km/h), ngõ hẹp, nhập làn và khung giờ cao điểm', () => {
+    const raw = makeRawRoute({
+      distance: 4500,
+      duration: 1020,
+      steps: [
+        {
+          name: 'Đường Cộng Hòa',
+          distance: 1500,
+          duration: 360, // ~15 km/h -> slow segment marker
+          maneuver: { type: 'continue', modifier: 'straight', location: [106.795, 10.755] },
+        },
+        {
+          name: 'Hẻm 125 Nguyễn Văn Linh',
+          distance: 1200,
+          duration: 270, // ~16 km/h -> narrow + slow (excluded from major road!)
+          maneuver: { type: 'turn', modifier: 'right', location: [106.79, 10.76] },
+        },
+        {
+          name: 'Đường dẫn Vành đai',
+          distance: 900,
+          duration: 180, // 18 km/h -> merge + slow
+          maneuver: { type: 'merge', modifier: 'slight left', location: [106.78, 10.79] },
+        },
+        {
+          name: 'Nút tách QL1A',
+          distance: 900,
+          duration: 210, // ~15.4 km/h -> merge + slow
+          maneuver: { type: 'off ramp', modifier: 'right', location: [106.76, 10.83] },
+        },
+      ],
+    });
+
+    const rushRes = scoreAndEnrichRoute(raw, 0, [], false, {
+      now: new Date('2026-12-18T08:00:00'),
+    });
+    expect(rushRes.slowPct).toBeGreaterThanOrEqual(90);
+    expect(rushRes.narrowPct).toBeGreaterThan(20);
+    expect(rushRes.mergeRamps).toBe(2);
+    expect(rushRes.cautionPoints.some((c) => c.kind === 'slow')).toBe(true);
+    expect(rushRes.cautionPoints.some((c) => c.kind === 'narrow')).toBe(true);
+    expect(rushRes.cautionPoints.some((c) => c.kind === 'merge')).toBe(true);
+    expect(rushRes.warnings.some((w) => w.includes('đi chậm') || w.includes('ùn ứ'))).toBe(true);
+    expect(rushRes.warnings.some((w) => w.includes('giờ cao điểm'))).toBe(true);
+
+    const nightRes = scoreAndEnrichRoute(raw, 0, [], false, {
+      now: new Date('2026-12-18T02:00:00'),
+    });
+    expect(nightRes.warnings.some((w) => w.includes('giờ cao điểm'))).toBe(false);
+  });
+
+  it('Mức 2: sự cố giao thông cộng đồng (kẹt xe / tai nạn) làm giảm điểm an toàn và thêm cảnh báo', () => {
+    const raw = makeRawRoute({
+      distance: 10000,
+      duration: 600,
+      steps: [{ ref: 'QL.1A', name: 'QL1A', distance: 10000, duration: 600, maneuver: { type: 'depart' } }],
+    });
+    const baseline = scoreAndEnrichRoute(raw, 0, [], false, { now: new Date('2026-12-18T11:00:00') });
+    const withRoadHazards = scoreAndEnrichRoute(
+      raw,
+      0,
+      [
+        {
+          lat: 10.79,
+          lng: 106.78,
+          label: 'Kẹt xe nút giao An Phú',
+          level: 'warning',
+          source: 'road',
+          category: 'congestion',
+          radiusKm: 0.6,
+        },
+        {
+          lat: 10.83,
+          lng: 106.76,
+          label: 'Tai nạn lật xe',
+          level: 'danger',
+          source: 'road',
+          category: 'accident',
+          radiusKm: 1.0,
+        },
+      ],
+      false,
+      { now: new Date('2026-12-18T11:00:00') }
+    );
+
+    expect(withRoadHazards.roadHazardCount).toBe(2);
+    expect(withRoadHazards.safetyScore).toBeLessThan(baseline.safetyScore);
+    expect(withRoadHazards.riskLevel).toBe('high');
+    expect(withRoadHazards.warnings.some((w) => w.includes('Kẹt xe: Kẹt xe nút giao An Phú'))).toBe(true);
+    expect(withRoadHazards.warnings.some((w) => w.includes('Tai nạn: Tai nạn lật xe'))).toBe(true);
+  });
+
+  it('buildRouteHazardPoints gom sự cố đường + xe cảnh báo, bỏ qua xe đang đỗ bình thường & xe đang chọn', () => {
+    const pts = buildRouteHazardPoints({
+      excludeDeviceId: 'EEE01',
+      allDevicesData: [
+        {
+          container: { _id: 'c1', code: 'EEE01', deviceId: 'EEE01' },
+          data: { latitude: 10.76, longitude: 106.79, flameDetected: true },
+        },
+        {
+          container: { _id: 'c2', code: 'EEE02', deviceId: 'EEE02' },
+          data: { latitude: 10.78, longitude: 106.78, speed: 0 }, // đỗ bình thường -> KHÔNG đưa vào hazard
+        },
+        {
+          container: { _id: 'c3', code: 'EEE03', deviceId: 'EEE03' },
+          data: { latitude: 10.8, longitude: 106.77, shockDetected: true },
+        },
+      ],
+      roadHazards: [
+        {
+          _id: 'h1',
+          category: 'flood',
+          severity: 'danger',
+          title: 'Ngập Nguyễn Hữu Cảnh',
+          latitude: 10.79,
+          longitude: 106.71,
+          radiusKm: 0.8,
+          status: 'active',
+          expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+        },
+        {
+          _id: 'h2',
+          category: 'congestion',
+          severity: 'warning',
+          title: 'Đã hết hạn',
+          latitude: 10.79,
+          longitude: 106.72,
+          status: 'active',
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        },
+      ],
+    });
+
+    expect(pts).toHaveLength(2);
+    expect(pts.find((p) => p.label === 'EEE03')).toMatchObject({ source: 'vehicle', level: 'danger' });
+    expect(pts.find((p) => p.label === 'Ngập Nguyễn Hữu Cảnh')).toMatchObject({
+      source: 'road',
+      category: 'flood',
+      level: 'danger',
+    });
   });
 });

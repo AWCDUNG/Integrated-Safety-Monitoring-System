@@ -14,6 +14,7 @@ import {
   Navigation,
   Check,
   AlertTriangle,
+  AlertOctagon,
   Locate,
   Route,
   ShieldCheck,
@@ -21,9 +22,13 @@ import {
 import { MapController, FitAllMarkers, EnhancedPopup } from './MapComponents';
 import { createTruckIcon, userLocationIcon } from './mapIcons';
 import { getVehicleAlertInfo, useThresholds } from '../../../lib/thresholds';
+import { buildRouteHazardPoints } from '../../../lib/roadHazardMeta';
 import useSafeRoutePlanner from '../../../hooks/useSafeRoutePlanner';
+import useRoadHazards from '../../../hooks/useRoadHazards';
 import RoutePlannerPanel from '../../../components/map/RoutePlannerPanel';
 import RoutePlannerMapLayer from '../../../components/map/RoutePlannerMapLayer';
+import RoadHazardsLayer from '../../../components/map/RoadHazardsLayer';
+import ReportHazardModal from '../../../components/map/ReportHazardModal';
 
 const TILES = {
   google: {
@@ -45,12 +50,13 @@ const TILES = {
   },
 };
 
-const MapLegend = memo(({ hasPlannedRoute }) => (
+const MapLegend = memo(({ hasPlannedRoute, hasRoadHazards }) => (
   <div className="absolute bottom-4 left-4 z-[1000] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg px-3.5 py-2.5">
     <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Chú giải bản đồ</div>
     <div className="space-y-1">
       <LegendItem color="#10b981" label="Xe an toàn / Tuyến khuyên chọn" />
       <LegendItem color="#f59e0b" label="Cảnh báo / Lưu ý cua gấp" />
+      {hasRoadHazards && <LegendItem color="#ea580c" label="Sự cố đường bộ (Kẹt xe / Tai nạn)" />}
       <LegendItem color="#ef4444" label="Nguy hiểm" pulse />
       {hasPlannedRoute && <LegendItem color="#64748b" label="Tuyến phương án phụ" />}
       <LegendItem color="#3b82f6" label="Vị trí của bạn" isUser />
@@ -105,9 +111,12 @@ export default function DashboardMap({
   const [fitAllTrigger, setFitAllTrigger] = useState(0);
   const [activeTile, setActiveTile] = useState('google');
   const [showTileMenu, setShowTileMenu] = useState(false);
+  const [reportPickMode, setReportPickMode] = useState(false);
+  const [pendingReportCoord, setPendingReportCoord] = useState(null);
   const { values: thresholdValues } = useThresholds();
+  const roadHazardsCtrl = useRoadHazards();
 
-  // Tọa độ xe đang chọn & danh sách điểm sự cố của các xe khác để chấm điểm lộ trình an toàn
+  // Tọa độ xe đang chọn & danh sách điểm sự cố (xe cảnh báo + sự cố đường Mức 2) để chấm điểm lộ trình an toàn
   const selectedId = selectedContainer?._id;
   const selectedCode = selectedContainer?.code;
 
@@ -125,34 +134,45 @@ export default function DashboardMap({
     return null;
   }, [allDevicesData, selectedId, selectedCode]);
 
-  const hazardPoints = useMemo(() => {
-    const pts = [];
-    for (const { container: c, data: d } of allDevicesData) {
-      if (!c || !d?.latitude || !d?.longitude) continue;
-      if (selectedId && c._id === selectedId) continue;
-      const { level } = getVehicleAlertInfo(d, thresholdValues);
-      if (level === 'danger' || level === 'warning') {
-        pts.push({ lat: d.latitude, lng: d.longitude, label: c.code, level });
-      }
-    }
-    return pts;
-  }, [allDevicesData, selectedId, thresholdValues]);
+  const hazardPoints = useMemo(
+    () =>
+      buildRouteHazardPoints({
+        allDevicesData,
+        excludeContainerId: selectedId,
+        thresholdValues,
+        roadHazards: roadHazardsCtrl.hazards,
+      }),
+    [allDevicesData, selectedId, thresholdValues, roadHazardsCtrl.hazards]
+  );
 
   const planner = useSafeRoutePlanner({
     vehicleCoord: selectedVehicleCoord,
     hazardPoints,
   });
 
+  const effectiveReportPickMode = reportPickMode && !planner.pickMode;
+
+  useEffect(() => {
+    if (!planner.pickMode) return;
+    queueMicrotask(() => setReportPickMode(false));
+  }, [planner.pickMode]);
+
   const toggleFullscreen = useCallback(() => setIsFullscreen((prev) => !prev), []);
 
   useEffect(() => {
-    if (!isFullscreen || planner.pickMode) return;
+    if (!isFullscreen && !effectiveReportPickMode) return;
+    if (planner.pickMode || pendingReportCoord) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
+      if (e.key !== 'Escape') return;
+      if (effectiveReportPickMode) {
+        setReportPickMode(false);
+        return;
+      }
+      if (isFullscreen) setIsFullscreen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen, planner.pickMode]);
+  }, [isFullscreen, planner.pickMode, effectiveReportPickMode, pendingReportCoord]);
 
   const currentTile = TILES[activeTile] || TILES.google;
 
@@ -263,6 +283,47 @@ export default function DashboardMap({
               </span>
             )}
           </button>
+
+          {roadHazardsCtrl.canReport ? (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !effectiveReportPickMode;
+                if (next) planner.setPickMode(null);
+                setReportPickMode(next);
+              }}
+              title="Chấm điểm kẹt xe, tai nạn, ngập nước hoặc cấm tải lên bản đồ"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                effectiveReportPickMode
+                  ? 'border-orange-600 bg-orange-600 text-white shadow-2xs animate-pulse'
+                  : 'border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100'
+              }`}
+            >
+              <AlertOctagon className="size-3.5" />
+              <span className="hidden md:inline">
+                {effectiveReportPickMode ? 'Đang chọn điểm...' : 'Báo sự cố đường'}
+              </span>
+              {roadHazardsCtrl.hazards.length > 0 && (
+                <span
+                  className={`rounded px-1.5 py-0.2 font-mono text-[10px] ${
+                    effectiveReportPickMode ? 'bg-white/25 text-white' : 'bg-orange-600 text-white'
+                  }`}
+                >
+                  {roadHazardsCtrl.hazards.length}
+                </span>
+              )}
+            </button>
+          ) : (
+            roadHazardsCtrl.hazards.length > 0 && (
+              <span
+                title="Số điểm sự cố giao thông đang được ghi nhận trên bản đồ"
+                className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-700"
+              >
+                <AlertOctagon className="size-3.5" />
+                <span>{roadHazardsCtrl.hazards.length} sự cố</span>
+              </span>
+            )
+          )}
 
           {selectedContainer && handleLocate && (
             <button
@@ -450,8 +511,28 @@ export default function DashboardMap({
           </div>
         )}
 
+        {/* ── Nhắc thao tác khi đang bật chế độ chấm báo sự cố ── */}
+        {effectiveReportPickMode && (
+          <div className="pointer-events-auto absolute top-3.5 left-1/2 -translate-x-1/2 z-[1050] flex items-center gap-2 rounded-full border border-orange-300 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-orange-800 shadow-lg backdrop-blur-md">
+            <AlertOctagon className="size-3.5 text-orange-600 shrink-0" />
+            <span>Chạm vào vị trí sự cố trên bản đồ</span>
+            <button
+              type="button"
+              onClick={() => setReportPickMode(false)}
+              className="rounded-full bg-orange-100 hover:bg-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-800 cursor-pointer"
+            >
+              Hủy
+            </button>
+          </div>
+        )}
+
         {/* ── Legend ── */}
-        {showLegend && <MapLegend hasPlannedRoute={planner.routes.length > 1} />}
+        {showLegend && (
+          <MapLegend
+            hasPlannedRoute={planner.routes.length > 1}
+            hasRoadHazards={roadHazardsCtrl.hazards.length > 0}
+          />
+        )}
 
         {/* ── Leaflet Map ── */}
         <MapContainer
@@ -488,6 +569,18 @@ export default function DashboardMap({
             onSelectRoute={planner.selectRoute || planner.setSelectedRouteId}
             onDragOrigin={planner.handleDragOrigin}
             onDragDestination={planner.handleDragDestination}
+          />
+
+          {/* Lớp sự cố giao thông trực tuyến (Mức 2) & chọn tọa độ báo kẹt xe / tai nạn */}
+          <RoadHazardsLayer
+            hazards={roadHazardsCtrl.hazards}
+            reportPickMode={effectiveReportPickMode}
+            onPickLocation={(lat, lng) => {
+              setReportPickMode(false);
+              setPendingReportCoord({ lat, lng });
+            }}
+            canResolveHazard={roadHazardsCtrl.canResolveHazard}
+            onResolveHazard={roadHazardsCtrl.resolveHazard}
           />
 
           {/* Tuyến đường nhanh từ vị trí người điều hành tới xe */}
@@ -564,6 +657,12 @@ export default function DashboardMap({
                   icon={icon}
                   eventHandlers={{
                     click: (e) => {
+                      if (effectiveReportPickMode) {
+                        L.DomEvent.stopPropagation(e);
+                        setReportPickMode(false);
+                        setPendingReportCoord({ lat: d.latitude, lng: d.longitude });
+                        return;
+                      }
                       if (planner.pickMode) {
                         L.DomEvent.stopPropagation(e);
                         planner.handleMapPick(d.latitude, d.longitude);
@@ -582,6 +681,12 @@ export default function DashboardMap({
           })}
         </MapContainer>
       </div>
+
+      <ReportHazardModal
+        coord={pendingReportCoord}
+        onClose={() => setPendingReportCoord(null)}
+        onSubmit={roadHazardsCtrl.createHazard}
+      />
     </section>
   );
 }

@@ -1,6 +1,7 @@
 // src/lib/safeRouting.js
 // Động cơ định tuyến kép: "Đường ngắn nhất (Chuẩn Google Maps)" & "Lộ trình ít nguy hiểm nhất (0–100)"
 // Loại bỏ hoàn toàn hiện tượng đi vòng chữ U / rẽ ngang giả tạo trong nội đô
+import { ROAD_HAZARD_META } from './roadHazardMeta';
 
 export const HAZMAT_PRESETS = [
   { id: 'cat-lai', label: 'Cảng Cát Lái (TP.HCM)', address: 'Cảng Cát Lái, TP. Thủ Đức, TP.HCM', lat: 10.7599, lng: 106.7905 },
@@ -13,11 +14,11 @@ export const HAZMAT_PRESETS = [
   { id: 'dung-quat', label: 'Lọc dầu Dung Quất (Quảng Ngãi)', address: 'KKT Dung Quất, Bình Sơn, Quảng Ngãi', lat: 15.3885, lng: 108.7867 },
 ];
 
-// Nhận diện trục đường chính, quốc lộ, cao tốc, đại lộ & trục xuyên tâm đô thị lớn tại Việt Nam
+// Nhận diện trục đường chính, quốc lộ, cao tốc, đại lộ & trục xuyên tâm đô thị lớn tại Việt Nam (hỗ trợ biên từ Unicode tiếng Việt)
 const MAJOR_ROAD_RE =
-  /\b(CT\.?\s*\d*|QL\.?\s*\d+[A-Z]?|ĐCT|Quốc lộ|Cao tốc|Vành đai|Đại lộ|Xa lộ|Tỉnh lộ|ĐT\.?\s*\d+|TL\.?\s*\d+|AH\d+|Võ Văn Kiệt|Nguyễn Văn Linh|Mai Chí Thọ|Phạm Văn Đồng|Điện Biên Phủ|Cách Mạng Tháng Tám|Trần Hưng Đạo|Nguyễn Thị Minh Khai|Nam Kỳ Khởi Nghĩa|Hai Bà Trưng|Lý Thường Kiệt|Ba Tháng Hai|Trường Chinh|Cộng Hòa|Kinh Dương Vương|Nguyễn Văn Cừ|Võ Nguyên Giáp|Giải Phóng|Nguyễn Trãi|Khuất Duy Tiến|Phạm Hùng)\b/i;
+  /(?:^|[\s,./(-])(CT\.?\s*\d*|QL\.?\s*\d+[A-Z]?|ĐCT|Quốc lộ|Cao tốc|Vành đai|Đại lộ|Xa lộ|Tỉnh lộ|ĐT\.?\s*\d+|TL\.?\s*\d+|AH\d+|Võ Văn Kiệt|Nguyễn Văn Linh|Mai Chí Thọ|Phạm Văn Đồng|Điện Biên Phủ|Cách Mạng Tháng Tám|Trần Hưng Đạo|Nguyễn Thị Minh Khai|Nam Kỳ Khởi Nghĩa|Hai Bà Trưng|Lý Thường Kiệt|Ba Tháng Hai|Trường Chinh|Cộng Hòa|Kinh Dương Vương|Nguyễn Văn Cừ|Võ Nguyên Giáp|Giải Phóng|Nguyễn Trãi|Khuất Duy Tiến|Phạm Hùng)(?=$|[\s,./)-])/i;
 
-const NARROW_ROAD_RE = /\b(Ngõ|Ngách|Hẻm|Kiệt|Đường nội bộ|Lối)\b/i;
+const NARROW_ROAD_RE = /(?:^|[\s,./(-])(Ngõ|Ngách|Hẻm|Kiệt|Đường nội bộ|Lối)(?=$|[\s,./)-])/i;
 
 /**
  * Khoảng cách đường chim bay Haversine (km)
@@ -120,9 +121,9 @@ function formatStepInstruction(step) {
 }
 
 /**
- * Chấm điểm an toàn (0–100) cho một tuyến OSRM thực tế
+ * Chấm điểm an toàn (0–100) cho một tuyến OSRM thực tế (Mức 1: phân tích đường OSRM + Mức 2: sự cố mặt đường & đội xe)
  */
-export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandardPrimary = false) {
+export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandardPrimary = false, options = {}) {
   const coords = (rawRoute.geometry?.coordinates || []).map((c) => [c[1], c[0]]);
   const totalMeters = Math.max(rawRoute.distance || 1, 1);
   const distanceKm = +(totalMeters / 1000).toFixed(1);
@@ -130,34 +131,62 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
 
   let majorMeters = 0;
   let narrowMeters = 0;
+  let slowMeters = 0;
+  let slowSegments = 0;
   let sharpTurns = 0;
   let uTurns = 0;
   let roundabouts = 0;
+  let mergeRamps = 0;
   let junctionCount = 0;
   const cautionPoints = [];
   const stepList = [];
   const majorRoadNames = new Set();
 
+  const pushCaution = (pt) => {
+    if (!Number.isFinite(pt.lat) || !Number.isFinite(pt.lng) || cautionPoints.length >= 12) return;
+    // Tránh chồng nhiều ghim tại cùng một giao lộ (<40m) hoặc lặp lại cùng loại cảnh báo trong bán kính 150m
+    if (
+      cautionPoints.some((c) => {
+        const dKm = haversineKm(c.lat, c.lng, pt.lat, pt.lng);
+        return dKm < 0.04 || (c.kind === pt.kind && dKm < 0.15);
+      })
+    ) {
+      return;
+    }
+    cautionPoints.push(pt);
+  };
+
   const allSteps = (rawRoute.legs || []).flatMap((leg) => leg.steps || []);
   for (const step of allSteps) {
     const dist = step.distance || 0;
+    const dur = Number(step.duration) || 0;
+    const stepSpeedKmh = dist > 0 && dur > 0 ? (dist / 1000) / (dur / 3600) : null;
     const roadText = `${step.ref || ''} ${step.name || ''} ${step.destinations || ''}`.trim();
     const m = step.maneuver || {};
     const type = m.type || '';
     const mod = m.modifier || '';
 
-    // Đường tên tuổi lớn hoặc đoạn đường thẳng liên tục >= 550m được tính là trục chính đô thị
-    if (MAJOR_ROAD_RE.test(roadText) || (step.name && !NARROW_ROAD_RE.test(roadText) && dist >= 550)) {
+    const isExplicitNarrow = NARROW_ROAD_RE.test(roadText);
+    const isNarrow = isExplicitNarrow || (!step.name && !step.ref && dist < 200);
+    // Đường tên tuổi lớn hoặc đoạn đường thẳng liên tục >= 550m được tính là trục chính đô thị (trừ hẻm/ngõ mang tên đường lớn)
+    if (!isExplicitNarrow && (MAJOR_ROAD_RE.test(roadText) || (step.name && dist >= 550))) {
       majorMeters += dist;
       const cleanName = step.ref || step.name;
       if (cleanName && majorRoadNames.size < 3) majorRoadNames.add(cleanName);
-    } else if (NARROW_ROAD_RE.test(roadText) || (!step.name && !step.ref && dist < 200)) {
+    } else if (isNarrow) {
       narrowMeters += dist;
+    }
+
+    const isSlowSegment = dist >= 250 && stepSpeedKmh !== null && stepSpeedKmh < 22;
+    if (isSlowSegment) {
+      slowMeters += dist;
+      slowSegments += 1;
     }
 
     const isSharp = mod === 'sharp left' || mod === 'sharp right';
     const isUturn = type === 'uturn' || mod === 'uturn';
     const isRoundabout = type === 'roundabout' || type === 'rotary';
+    const isMergeRamp = type === 'merge' || type === 'on ramp' || type === 'off ramp';
 
     if (isSharp) sharpTurns += 1;
     if (isUturn) {
@@ -165,6 +194,7 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
       sharpTurns += 1;
     }
     if (isRoundabout) roundabouts += 1;
+    if (isMergeRamp) mergeRamps += 1;
 
     if (
       type &&
@@ -177,30 +207,69 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
       junctionCount += 1;
     }
 
-    if ((isSharp || isUturn || isRoundabout) && Array.isArray(m.location) && cautionPoints.length < 8) {
-      cautionPoints.push({
-        lat: m.location[1],
-        lng: m.location[0],
-        type: isUturn ? 'Quay đầu gấp' : isSharp ? 'Góc cua hẹp' : 'Vòng xuyến',
-        detail: formatStepInstruction(step),
-      });
+    if (Array.isArray(m.location)) {
+      const slowSuffix = isSlowSegment ? ` (~${Math.round(stepSpeedKmh)} km/h)` : '';
+      if (isUturn || isSharp || isRoundabout) {
+        pushCaution({
+          lat: m.location[1],
+          lng: m.location[0],
+          kind: isUturn ? 'uturn' : isSharp ? 'sharp' : 'roundabout',
+          type: isUturn ? 'Quay đầu gấp' : isSharp ? 'Góc cua hẹp' : 'Vòng xuyến',
+          detail: `${formatStepInstruction(step)}${slowSuffix}`,
+        });
+      } else if (isExplicitNarrow) {
+        pushCaution({
+          lat: m.location[1],
+          lng: m.location[0],
+          kind: 'narrow',
+          type: 'Đoạn đường hẹp / Ngõ nhỏ',
+          detail: `${formatStepInstruction(step)}${slowSuffix}`,
+        });
+      } else if (isMergeRamp) {
+        pushCaution({
+          lat: m.location[1],
+          lng: m.location[0],
+          kind: 'merge',
+          type: 'Nút nhập / tách làn',
+          detail: `${formatStepInstruction(step)}${slowSuffix}`,
+        });
+      } else if (isSlowSegment) {
+        pushCaution({
+          lat: m.location[1],
+          lng: m.location[0],
+          kind: 'slow',
+          type: 'Đoạn dễ ùn ứ / đi chậm',
+          detail: `${step.name || 'Đoạn đường'} (ước tính ~${Math.round(stepSpeedKmh)} km/h)`,
+        });
+      }
     }
 
     if (dist >= 35 || type === 'depart' || type === 'arrive') {
       stepList.push({
         instruction: formatStepInstruction(step),
         distanceText: dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`,
-        isRisky: isSharp || isUturn || isRoundabout,
-        riskTag: isUturn ? 'Quay đầu' : isSharp ? 'Cua gấp' : isRoundabout ? 'Vòng xuyến' : '',
+        isRisky: isSharp || isUturn || isRoundabout || isSlowSegment || isExplicitNarrow,
+        riskTag: isUturn
+          ? 'Quay đầu'
+          : isSharp
+          ? 'Cua gấp'
+          : isRoundabout
+          ? 'Vòng xuyến'
+          : isSlowSegment
+          ? 'Đi chậm'
+          : isExplicitNarrow
+          ? 'Đường hẹp'
+          : '',
       });
     }
   }
 
   const highwayPct = Math.min(100, Math.round((majorMeters / totalMeters) * 100));
   const narrowPct = Math.min(100, Math.round((narrowMeters / totalMeters) * 100));
+  const slowPct = Math.min(100, Math.round((slowMeters / totalMeters) * 100));
   const junctionsPer10Km = +((junctionCount / Math.max(distanceKm, 1)) * 10).toFixed(1);
 
-  // Kiểm tra khoảng cách tới xe khác đang gặp sự cố trên bản đồ
+  // Kiểm tra khoảng cách tới sự cố giao thông trên tuyến (Mức 2) và xe khác trong đội gặp sự cố / dừng lâu
   const nearAlerts = [];
   if (hazardPoints.length > 0 && coords.length > 0) {
     const stride = Math.max(1, Math.floor(coords.length / 45));
@@ -210,9 +279,16 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
         const d = haversineKm(coords[i][0], coords[i][1], hp.lat, hp.lng);
         if (d < minDist) minDist = d;
       }
-      const thresholdKm = hp.level === 'danger' ? 1.2 : 0.6;
+      const thresholdKm = Number(hp.radiusKm) || (hp.level === 'danger' ? 1.2 : 0.6);
       if (minDist <= thresholdKm) {
-        nearAlerts.push({ label: hp.label, distKm: +minDist.toFixed(2), level: hp.level });
+        nearAlerts.push({
+          label: hp.label,
+          distKm: +minDist.toFixed(2),
+          level: hp.level || 'warning',
+          source: hp.source || 'vehicle',
+          category: hp.category || '',
+          stalled: Boolean(hp.stalled),
+        });
       }
     }
   }
@@ -222,13 +298,14 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
     86 +
     Math.min(10, Math.round(highwayPct * 0.12)) -
     Math.min(18, Math.round(narrowPct * 0.45)) -
+    Math.min(10, Math.round(slowPct * 0.2)) -
     sharpTurns * 4 -
     uTurns * 5 -
     roundabouts * 2 -
     Math.max(0, (junctionsPer10Km - 8) * 0.9) -
     nearAlerts.reduce((sum, a) => sum + (a.level === 'danger' ? 22 : 10), 0);
 
-  const safetyScore = Math.max(38, Math.min(98, Math.round(rawScore)));
+  const safetyScore = Math.max(25, Math.min(98, Math.round(rawScore)));
 
   let riskLevel = 'low';
   let riskLabel = 'An toàn tốt';
@@ -263,9 +340,31 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
   if (roundabouts >= 3) {
     warnings.push(`Đi qua ${roundabouts} vòng xuyến`);
   }
+  if (slowSegments > 0 || slowPct >= 20) {
+    warnings.push(`Có ${slowSegments || 1} đoạn tốc độ chậm (${slowPct}% tuyến) — dễ ùn ứ`);
+  }
+  if (narrowPct >= 8) {
+    warnings.push(`Khoảng ${narrowPct}% đường hẹp / khu dân cư — khó xoay trở xe lớn`);
+  }
+  if (mergeRamps >= 2) {
+    warnings.push(`Có ${mergeRamps} điểm nhập/tách làn — chú ý điểm mù`);
+  }
+
+  const nowHour = (options.now instanceof Date ? options.now : new Date()).getHours();
+  const isRushHour = (nowHour >= 7 && nowHour < 9) || (nowHour >= 16 && nowHour < 19);
+  if (isRushHour && (slowPct >= 15 || narrowPct >= 5 || junctionsPer10Km >= 10)) {
+    warnings.push(`Khung giờ cao điểm (${nowHour}h): đoạn có nhiều giao cắt dễ kẹt xe`);
+  }
 
   for (const na of nearAlerts) {
-    warnings.push(`Đi gần điểm sự cố ${na.label} (${na.distKm} km)`);
+    if (na.source === 'road') {
+      const catName = ROAD_HAZARD_META[na.category]?.short || 'Sự cố đường';
+      warnings.push(`${catName}: ${na.label} (cách tuyến ${na.distKm} km)`);
+    } else if (na.stalled) {
+      warnings.push(`Xe ${na.label} dừng lâu trên tuyến (${na.distKm} km) — đề phòng ùn ứ`);
+    } else {
+      warnings.push(`Đi gần điểm sự cố ${na.label} (${na.distKm} km)`);
+    }
   }
 
   const viaSummary =
@@ -285,8 +384,12 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
     riskLabel,
     color,
     highwayPct,
+    narrowPct,
+    slowPct,
     sharpTurns,
     roundabouts,
+    mergeRamps,
+    roadHazardCount: nearAlerts.filter((a) => a.source === 'road').length,
     junctionsPer10Km,
     cautionPoints,
     pros,
