@@ -133,6 +133,10 @@ jobs:
     name: 5. Docker Build & Live Smoke Test
     needs: [backend-ci, frontend-ci, mobile-ci]
     runs-on: ubuntu-latest
+    env:
+      # Tránh đụng cổng 80/443 mà GitHub-hosted runner thỉnh thoảng bind sẵn trên loopback (actions/runner-images#15496)
+      HTTP_PORT: "18080"
+      HTTPS_PORT: "18443"
     steps:
       - uses: actions/checkout@v4
 
@@ -178,11 +182,18 @@ jobs:
         run: |
           echo "⏳ Chờ Backend & NGINX sẵn sàng..."
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1/api/health > /tmp/health.json 2>/dev/null; then
+            if curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/health" > /tmp/health.json 2>/dev/null; then
               break
             fi
             sleep 2
           done
+
+          if [ ! -s /tmp/health.json ]; then
+            echo "❌ Timeout waiting for NGINX -> Backend /api/health!"
+            docker compose --profile local-db ps
+            docker compose --profile local-db logs --tail=50 frontend backend
+            exit 1
+          fi
 
           HEALTH_JSON=$(cat /tmp/health.json)
           echo "✅ NGINX -> Backend /api/health: $HEALTH_JSON"
@@ -190,27 +201,27 @@ jobs:
           echo "$HEALTH_JSON" | grep -q '"mongodb":"connected"'
           echo "$HEALTH_JSON" | grep -q '"redis":"ready"'
 
-          HEADERS=$(curl -fsSI http://127.0.0.1/)
+          HEADERS=$(curl -fsSI "http://127.0.0.1:${HTTP_PORT}/")
           echo "$HEADERS" | grep -qi "X-Content-Type-Options: nosniff"
           echo "✅ Web SPA & HTTP Security Headers verified!"
 
-          HTTPS_HEALTH=$(curl -fksS https://127.0.0.1/api/health)
+          HTTPS_HEALTH=$(curl -fksS "https://127.0.0.1:${HTTPS_PORT}/api/health")
           echo "$HTTPS_HEALTH" | grep -q '"status":"ok"'
-          HTTPS_HEADERS=$(curl -fksSI https://127.0.0.1/)
+          HTTPS_HEADERS=$(curl -fksSI "https://127.0.0.1:${HTTPS_PORT}/")
           echo "$HTTPS_HEADERS" | grep -qi "Strict-Transport-Security: max-age=31536000"
           echo "✅ NGINX HTTPS :443 (TLS 1.3 + HSTS) verified!"
 
-          UPLOADS_ANON_CODE=$(curl -ksS -o /dev/null -w '%{http_code}' https://127.0.0.1/api/uploads/550e8400-e29b-41d4-a716-446655440000.png)
+          UPLOADS_ANON_CODE=$(curl -ksS -o /dev/null -w '%{http_code}' "https://127.0.0.1:${HTTPS_PORT}/api/uploads/550e8400-e29b-41d4-a716-446655440000.png")
           if [ "$UPLOADS_ANON_CODE" != "401" ]; then
             echo "❌ Expected /api/uploads/:filename without token to return 401, got $UPLOADS_ANON_CODE"
             exit 1
           fi
-          METRICS_ANON_CODE=$(curl -ksS -o /dev/null -w '%{http_code}' https://127.0.0.1/api/metrics)
+          METRICS_ANON_CODE=$(curl -ksS -o /dev/null -w '%{http_code}' "https://127.0.0.1:${HTTPS_PORT}/api/metrics")
           if [ "$METRICS_ANON_CODE" != "401" ]; then
             echo "❌ Expected /api/metrics without token to return 401, got $METRICS_ANON_CODE"
             exit 1
           fi
-          METRICS_BODY=$(curl -fksS -H "Authorization: Bearer ci_prometheus_metrics_secret_2026" https://127.0.0.1/api/metrics)
+          METRICS_BODY=$(curl -fksS -H "Authorization: Bearer ci_prometheus_metrics_secret_2026" "https://127.0.0.1:${HTTPS_PORT}/api/metrics")
           echo "$METRICS_BODY" | grep -q 'container_monitor_dependency_up{dependency="mongodb"} 1'
           echo "$METRICS_BODY" | grep -q 'container_monitor_dependency_up{dependency="redis"} 1'
           docker compose --profile local-db logs backend | grep -q 'socket_redis_adapter_attached'
@@ -225,9 +236,9 @@ jobs:
             echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 lỗ hổng + 30/30 bài test (\`node:test\`) |"
             echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 14/14 Vitest + Vite 8 |"
             echo "| **4. Kiểm tra Mobile App** | ✅ PASS | Cấu hình Expo & cây mã nguồn hợp lệ |"
-            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
+            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` (host \`:${HTTP_PORT}/:${HTTPS_PORT}\`) + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
             echo ""
-            echo "### 🩺 Phản hồi thực tế từ \`GET https://127.0.0.1/api/health\` (qua NGINX TLS 1.3 Reverse Proxy)"
+            echo "### 🩺 Phản hồi thực tế từ \`GET https://127.0.0.1:${HTTPS_PORT}/api/health\` (qua NGINX TLS 1.3 Reverse Proxy)"
             echo "\`\`\`json"
             echo "$HTTPS_HEALTH"
             echo "\`\`\`"
