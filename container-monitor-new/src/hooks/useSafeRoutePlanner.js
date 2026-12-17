@@ -144,7 +144,7 @@ export default function useSafeRoutePlanner({
     return copy;
   }, [rawRoutes, priorityMode]);
 
-  // Đổi nhanh chế độ "Ít nguy hiểm nhất" <-> "Đường ngắn nhất (Như Google Maps)"
+  // Đổi nhanh chế độ "Ít nguy hiểm nhất" <-> "Đường ngắn nhất (Như Google Maps)" và căn lại khung bản đồ theo tuyến vừa chọn
   const changePriorityMode = useCallback(
     (mode) => {
       setPriorityMode(mode);
@@ -153,11 +153,21 @@ export default function useSafeRoutePlanner({
           mode === 'shortest'
             ? rawRoutes.find((r) => r.isShortest) || rawRoutes[0]
             : rawRoutes.find((r) => r.isSafest) || rawRoutes[0];
-        if (target) setSelectedRouteId(target.id);
+        if (target) {
+          setSelectedRouteId(target.id);
+          setFitSeq((s) => s + 1);
+        }
       }
     },
     [rawRoutes]
   );
+
+  // Chọn 1 tuyến cụ thể (từ thẻ danh sách hoặc click trực tiếp trên bản đồ) → căn bản đồ tới tuyến đó mà không tải lại OSRM
+  const selectRoute = useCallback((routeId) => {
+    if (!routeId) return;
+    setSelectedRouteId(routeId);
+    setFitSeq((s) => s + 1);
+  }, []);
 
   const selectedRoute = useMemo(
     () => routes.find((r) => r.id === selectedRouteId) || routes[0] || null,
@@ -273,6 +283,7 @@ export default function useSafeRoutePlanner({
     routes,
     selectedRouteId,
     setSelectedRouteId,
+    selectRoute,
     selectedRoute,
     calculating,
     fitSeq,

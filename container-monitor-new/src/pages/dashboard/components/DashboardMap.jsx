@@ -483,8 +483,9 @@ export default function DashboardMap({
             priorityMode={planner.priorityMode}
             pickMode={planner.pickMode}
             fitSeq={planner.fitSeq}
+            isPanelOpen={planner.isOpen}
             onMapPick={planner.handleMapPick}
-            onSelectRoute={planner.setSelectedRouteId}
+            onSelectRoute={planner.selectRoute || planner.setSelectedRouteId}
             onDragOrigin={planner.handleDragOrigin}
             onDragDestination={planner.handleDragDestination}
           />

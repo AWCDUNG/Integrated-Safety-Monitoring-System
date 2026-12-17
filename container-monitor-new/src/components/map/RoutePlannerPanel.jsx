@@ -52,7 +52,11 @@ function PlaceInput({
       }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('touchstart', onDocClick);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('touchstart', onDocClick);
+    };
   }, []);
 
   useEffect(() => {
@@ -228,6 +232,7 @@ export default function RoutePlannerPanel({
     routes,
     selectedRoute,
     setSelectedRouteId,
+    selectRoute,
     calculating,
     setFitSeq,
     recalculate,
@@ -269,7 +274,11 @@ export default function RoutePlannerPanel({
       )}
 
       {isOpen && (
-        <aside className="absolute top-3.5 right-3.5 bottom-3.5 z-[1001] w-[calc(100%-1.75rem)] sm:w-[405px] rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-md shadow-2xl flex flex-col overflow-hidden animate-in">
+        <aside
+          className={`absolute right-3.5 bottom-3.5 z-[1001] w-[calc(100%-1.75rem)] sm:w-[405px] rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-md shadow-2xl flex flex-col overflow-hidden animate-in sm:top-3.5 sm:max-h-none ${
+            routes.length > 0 ? 'top-auto max-h-[55%]' : 'top-3.5'
+          }`}
+        >
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-white">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -480,7 +489,7 @@ export default function RoutePlannerPanel({
                   return (
                     <div
                       key={r.id}
-                      onClick={() => setSelectedRouteId(r.id)}
+                      onClick={() => (selectRoute ? selectRoute(r.id) : setSelectedRouteId(r.id))}
                       className={`rounded-xl border p-3 transition-all cursor-pointer ${
                         active ? activeCardCls : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}

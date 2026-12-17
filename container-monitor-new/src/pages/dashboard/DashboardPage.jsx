@@ -285,7 +285,17 @@ const DashboardPage = () => {
       if (!d?.latitude || !d?.longitude) return;
       try {
         let origin = userLocation;
-        if (!origin) origin = await getUserLocation();
+        if (!origin) {
+          try {
+            origin = await getUserLocation();
+          } catch {
+            const firstGps = allDevicesRef.current.find(
+              (item) => item.container?._id !== container._id && item.data?.latitude && item.data?.longitude
+            )?.data;
+            origin = firstGps ? [firstGps.latitude, firstGps.longitude] : [10.7769, 106.7009];
+            toast('Chưa có GPS trình duyệt — đang định tuyến từ điểm tham chiếu', { icon: 'ℹ️' });
+          }
+        }
         setSelectedContainer(container);
         selectedContainerRef.current = container;
         const url = `https://router.project-osrm.org/route/v1/driving/${origin[1]},${origin[0]};${d.longitude},${d.latitude}?overview=full&geometries=geojson&steps=true`;
@@ -305,8 +315,8 @@ const DashboardPage = () => {
           setRouteCoords([origin, [d.latitude, d.longitude]]);
           setRouteInfo({ distance: '—', duration: '—', container: container.code, fallback: true });
         }
-      } catch (err) {
-        toast.error(err?.message || 'Không lấy được vị trí GPS trình duyệt (cần HTTPS hoặc cấp quyền vị trí)');
+      } catch {
+        toast.error('Không tính được tuyến đường tới xe lúc này');
       }
     },
     [userLocation]

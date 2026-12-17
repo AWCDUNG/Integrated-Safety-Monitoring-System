@@ -17,6 +17,7 @@ export default function RoutePlannerMapLayer({
   priorityMode = 'safest',
   pickMode,
   fitSeq,
+  isPanelOpen = false,
   onMapPick,
   onSelectRoute,
   onDragOrigin,
@@ -42,23 +43,37 @@ export default function RoutePlannerMapLayer({
     },
   });
 
-  const latestViewportRef = useRef({ routes: [], origin: null, destination: null });
+  const latestViewportRef = useRef({ routes: [], selectedRoute: null, origin: null, destination: null, isPanelOpen: false });
   useEffect(() => {
-    latestViewportRef.current = { routes, origin, destination };
-  }, [routes, origin, destination]);
+    latestViewportRef.current = { routes, selectedRoute, origin, destination, isPanelOpen };
+  }, [routes, selectedRoute, origin, destination, isPanelOpen]);
 
   useEffect(() => {
     if (!fitSeq) return;
-    const { routes: curRoutes, origin: curOrigin, destination: curDest } = latestViewportRef.current;
-    const allPts = curRoutes.flatMap((r) => r.coords || []);
+    const {
+      routes: curRoutes,
+      selectedRoute: curSelected,
+      origin: curOrigin,
+      destination: curDest,
+      isPanelOpen: panelOpen,
+    } = latestViewportRef.current;
+
+    const routePts =
+      curSelected?.coords?.length > 1
+        ? curSelected.coords
+        : curRoutes.flatMap((r) => r.coords || []);
+    const allPts = [...routePts];
     if (curOrigin?.lat && curOrigin?.lng) allPts.push([curOrigin.lat, curOrigin.lng]);
     if (curDest?.lat && curDest?.lng) allPts.push([curDest.lat, curDest.lng]);
+
     if (allPts.length >= 2) {
       const bounds = L.latLngBounds(allPts);
       const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+      const mapHeight = map.getSize()?.y || 560;
+      const bottomPad = !isDesktop && panelOpen ? Math.min(360, Math.round(mapHeight * 0.56)) : 50;
       map.fitBounds(bounds, {
         paddingTopLeft: [32, 32],
-        paddingBottomRight: isDesktop ? [380, 50] : [32, 50],
+        paddingBottomRight: isDesktop && panelOpen ? [420, 50] : [32, bottomPad],
         maxZoom: 15,
         duration: 0.9,
       });
