@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, Boxes, ChevronLeft, ChevronRight, CloudSun, FileBarChart, Gauge, LocateFixed, LogOut, Menu, MessageCircle, Settings, ShieldCheck, Truck, UserRound, UsersRound, Vibrate, X, Flame, Calendar, Wrench, Sun, Moon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -53,6 +53,7 @@ export default function AppShell() {
   const [activeAlerts, setActiveAlerts] = useState(0);
   const [theme, setTheme] = useState(() => window.localStorage.getItem("theme") || "light");
   const { socket, connected } = useSocket();
+  const mainScrollRef = useRef(null);
 
   useEscapeKey(mobileOpen, () => setMobileOpen(false));
 
@@ -65,6 +66,7 @@ export default function AppShell() {
 
   useEffect(() => {
     const id = setTimeout(() => setMobileOpen(false), 0);
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
     return () => clearTimeout(id);
   }, [location.pathname]);
 
@@ -144,13 +146,13 @@ export default function AppShell() {
   }
 
   const nav = (
-    <aside className={`flex h-full flex-col border-r border-slate-800 bg-slate-900 text-slate-300 ${collapsed ? "lg:w-20" : "lg:w-64"}`}>
-      <div className="flex h-18 items-center gap-3 border-b border-slate-800 px-4">
+    <aside className={`flex h-full flex-col overflow-hidden border-r border-slate-800 bg-slate-900 text-slate-300 ${collapsed ? "lg:w-20" : "lg:w-64"}`}>
+      <div className="flex h-18 shrink-0 items-center gap-3 border-b border-slate-800 px-4">
         <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-600 text-white shadow-sm"><Activity className="size-5" /></div>
         {!collapsed && <div className="min-w-0"><strong className="block truncate text-sm font-bold text-white tracking-tight">Container Monitor</strong><span className="text-xs text-slate-400">Trung tâm vận hành</span></div>}
         <Button variant="ghost" className="ml-auto size-10 px-0 lg:hidden text-slate-400 hover:text-white hover:bg-slate-800" onClick={() => setMobileOpen(false)} aria-label="Đóng menu"><X className="size-5" /></Button>
       </div>
-      <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Điều hướng chính">
+      <nav className="flex-1 min-h-0 space-y-1 overflow-y-auto scrollbar-thin p-3" aria-label="Điều hướng chính">
         {visible.map((item, index) => item.group ? (!collapsed && <p key={`${item.group}-${index}`} className="px-3 pb-1 pt-5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">{item.group}</p>) : (
           <Link
             key={item.to}
@@ -212,16 +214,16 @@ export default function AppShell() {
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-50 antialiased font-sans text-slate-900">
-      <div className="hidden lg:block no-print">{nav}</div>
+    <div className="flex min-h-screen lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible bg-slate-50 antialiased font-sans text-slate-900">
+      <div className="hidden lg:block lg:h-full lg:shrink-0 no-print">{nav}</div>
       {mobileOpen && (
         <>
           <button className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden no-print" onClick={() => setMobileOpen(false)} aria-label="Đóng menu" />
           <div className="fixed inset-y-0 left-0 z-50 w-72 lg:hidden no-print">{nav}</div>
         </>
       )}
-      <div className="min-w-0 flex-1 flex flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-18 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-md sm:px-6 shadow-2xs">
+      <div className="min-w-0 flex-1 flex flex-col lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible">
+        <header className="no-print sticky top-0 lg:static shrink-0 z-30 flex h-18 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-md sm:px-6 shadow-2xs">
           <Button variant="ghost" className="size-10 px-0 lg:hidden text-slate-600" onClick={() => setMobileOpen(true)} aria-label="Mở menu"><Menu className="size-5" /></Button>
           <div className="min-w-0">
             <p className="text-[11px] font-bold tracking-wider uppercase text-slate-400">TRUNG TÂM VẬN HÀNH</p>
@@ -257,7 +259,9 @@ export default function AppShell() {
             </Button>
           </div>
         </header>
-        <main className="flex-1 mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8"><ErrorBoundary key={location.pathname} name={current}><Outlet /></ErrorBoundary></main>
+        <div ref={mainScrollRef} className="flex-1 lg:overflow-y-auto print:overflow-visible">
+          <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8"><ErrorBoundary key={location.pathname} name={current}><Outlet /></ErrorBoundary></main>
+        </div>
       </div>
     </div>
   );
