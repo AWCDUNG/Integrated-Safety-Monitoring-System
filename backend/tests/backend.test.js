@@ -1036,12 +1036,20 @@ describe('17. Tách dữ liệu mạch thật EEE01 và dữ liệu mẫu RAM kh
       assert.notEqual(r2.body.data.latitude, r3.body.data.latitude);
       assert.notEqual(r2.body.data.lpgGas, r3.body.data.lpgGas);
 
-      // Lịch sử cho EEE02 trả 24 điểm trên RAM
+      // Lịch sử cho EEE02 trả 24 điểm trên RAM và hỗ trợ lọc from/to
       const rh = createMockRes();
       await deviceDataCtrl.getHistoryData({ query: { deviceId: 'EEE02', limit: '60' }, user: adminUser }, rh);
       assert.equal(rh.statusCode, 200);
       assert.equal(rh.body.count, 24);
       assert.equal(rh.body.data[0].isSimulated, true);
+
+      const futureRes = createMockRes();
+      await deviceDataCtrl.getHistoryData(
+        { query: { deviceId: 'EEE02', limit: '60', from: new Date(Date.now() + 600000).toISOString() }, user: adminUser },
+        futureRes
+      );
+      assert.equal(futureRes.statusCode, 200);
+      assert.equal(futureRes.body.count, 0);
 
       // getAllDevicesLatest trả 3 xe mẫu (EEE02, EEE03, EEE06), bỏ qua EEE01 rỗng
       const rall = createMockRes();

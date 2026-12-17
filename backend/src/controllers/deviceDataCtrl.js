@@ -233,7 +233,7 @@ exports.getLatestData = async (req, res) => {
 // ==========================================
 exports.getHistoryData = async (req, res) => {
   try {
-    const { deviceId } = req.query;
+    const { deviceId, from, to } = req.query;
     if (!isDeviceId(deviceId)) return fail(res, 400, 'Thiếu deviceId hợp lệ!');
     if (!(await canAccessDevice(req, deviceId))) {
       return fail(res, 403, 'Bạn không có quyền xem thiết bị này!');
@@ -244,10 +244,29 @@ exports.getHistoryData = async (req, res) => {
     const limit = toInt(req.query.limit, 50, 1, 500);
 
     const query = hardware ? { deviceId } : { deviceId, source: 'direct' };
+    const tsRange = {};
+    if (from) {
+      const dFrom = new Date(from);
+      if (!Number.isNaN(dFrom.getTime())) tsRange.$gte = dFrom;
+    }
+    if (to) {
+      const dTo = new Date(to);
+      if (!Number.isNaN(dTo.getTime())) tsRange.$lte = dTo;
+    }
+    if (Object.keys(tsRange).length) query.timestamp = tsRange;
+
     const history = await DeviceData.find(query).sort({ timestamp: -1 }).limit(limit).lean();
 
     if (history.length === 0 && useSample && (await Container.exists({ deviceId }))) {
-      const sampleRows = buildSampleHistory(deviceId, limit);
+      let sampleRows = buildSampleHistory(deviceId, limit);
+      if (tsRange.$gte || tsRange.$lte) {
+        const minMs = tsRange.$gte ? tsRange.$gte.getTime() : -Infinity;
+        const maxMs = tsRange.$lte ? tsRange.$lte.getTime() : Infinity;
+        sampleRows = sampleRows.filter((r) => {
+          const ms = new Date(r.timestamp).getTime();
+          return ms >= minMs && ms <= maxMs;
+        });
+      }
       return res.json({ status: 'success', count: sampleRows.length, data: sampleRows, _source: 'sample-ram' });
     }
 

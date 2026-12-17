@@ -19,8 +19,14 @@ import {
   User,
   ShieldCheck,
   X,
+  Play,
+  Pause,
+  Square,
+  Download,
+  LocateFixed,
+  Clock,
 } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import api, { getErrorMessage } from '../../services/api';
@@ -30,8 +36,16 @@ import TelemetrySourceBadge from '../../components/ui/TelemetrySourceBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { FitAllMarkers } from '../dashboard/components/MapComponents';
-import { createTruckIcon } from '../dashboard/components/mapIcons';
+import { createTruckIcon, routeOriginIcon, userLocationIcon } from '../dashboard/components/mapIcons';
 import { getVehicleAlertInfo, useThresholds } from '../../lib/thresholds';
+import { downloadCsvFile } from '../../lib/csv';
+import {
+  isValidGpsCoord,
+  buildTrailPoints,
+  appendLiveTrailPoint,
+  computeTrailStats,
+  getTrailWindowFromIso,
+} from '../../lib/gpsTrail';
 import useSafeRoutePlanner from '../../hooks/useSafeRoutePlanner';
 import RoutePlannerPanel from '../../components/map/RoutePlannerPanel';
 import RoutePlannerMapLayer from '../../components/map/RoutePlannerMapLayer';
@@ -52,24 +66,68 @@ const TILES = {
   },
 };
 
-const isValidCoord = (lat, lng) =>
-  typeof lat === 'number' &&
-  typeof lng === 'number' &&
-  Number.isFinite(lat) &&
-  Number.isFinite(lng) &&
-  !(lat === 0 && lng === 0);
+const TRAIL_WINDOWS = [
+  { key: '30m', label: '30 phút' },
+  { key: '1h', label: '1 giờ' },
+  { key: '3h', label: '3 giờ' },
+  { key: 'today', label: 'Hôm nay' },
+  { key: 'all', label: '500 mẫu' },
+];
 
-const MapSyncController = ({ center, focusKey, isFullscreen }) => {
+const MapSyncController = ({
+  center,
+  focusKey,
+  isFullscreen,
+  followActive,
+  onUserDrag,
+  trailPositions,
+  fitTrailSeq,
+}) => {
   const map = useMap();
-  const lastFocusedRef = useRef('');
+  const lastFocusedKeyRef = useRef('');
+  const lastPanCoordRef = useRef('');
+
+  useMapEvents({
+    dragstart() {
+      onUserDrag?.();
+    },
+  });
 
   useEffect(() => {
-    if (!center || !isValidCoord(center[0], center[1])) return;
-    const key = `${focusKey}:${center[0].toFixed(4)},${center[1].toFixed(4)}`;
-    if (lastFocusedRef.current.startsWith(`${focusKey}:`)) return;
-    lastFocusedRef.current = key;
-    map.setView(center, 14);
-  }, [center, focusKey, map]);
+    if (!center || !isValidGpsCoord(center[0], center[1])) return;
+    const coordSig = `${center[0].toFixed(5)},${center[1].toFixed(5)}`;
+    const firstForFocus = !lastFocusedKeyRef.current.startsWith(`${focusKey}:`);
+
+    if (firstForFocus) {
+      lastFocusedKeyRef.current = `${focusKey}:${coordSig}`;
+      lastPanCoordRef.current = coordSig;
+      map.setView(center, 15);
+      return;
+    }
+
+    if (!followActive) {
+      lastPanCoordRef.current = '';
+      return;
+    }
+
+    if (lastPanCoordRef.current !== coordSig) {
+      lastPanCoordRef.current = coordSig;
+      map.panTo(center, { animate: true, duration: 0.65 });
+    }
+  }, [center, focusKey, followActive, map]);
+
+  useEffect(() => {
+    if (!fitTrailSeq || !trailPositions?.length) return;
+    if (trailPositions.length === 1) {
+      map.setView(trailPositions[0], 15);
+      return;
+    }
+    map.fitBounds(L.latLngBounds(trailPositions), {
+      padding: [48, 48],
+      maxZoom: 16,
+      duration: 0.85,
+    });
+  }, [fitTrailSeq, trailPositions, map]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -90,7 +148,14 @@ const GPSTrackingPage = () => {
   const [selectedDevice, setSelectedDevice] = useState('');
   const [allDevicesData, setAllDevicesData] = useState([]);
   const [trail, setTrail] = useState([]);
+  const [trailWindow, setTrailWindow] = useState('3h');
   const [showTrail, setShowTrail] = useState(true);
+  const [followVehicle, setFollowVehicle] = useState(true);
+  const [fitTrailSeq, setFitTrailSeq] = useState(0);
+  const [isReplaying, setIsReplaying] = useState(false);
+  const [replayPaused, setReplayPaused] = useState(false);
+  const [replayIdx, setReplayIdx] = useState(0);
+  const [replaySpeed, setReplaySpeed] = useState(3);
   const [tileKey, setTileKey] = useState('google');
   const [fitTrigger, setFitTrigger] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -115,8 +180,16 @@ const GPSTrackingPage = () => {
   const currentContainer = containers.find((c) => c.deviceId === selectedDevice) || null;
   const lat = data?.latitude;
   const lng = data?.longitude;
-  const hasValidCoord = isValidCoord(lat, lng);
+  const hasValidCoord = isValidGpsCoord(lat, lng);
   const currentCode = currentContainer?.code;
+
+  const trailStats = useMemo(() => computeTrailStats(trail), [trail]);
+  const trailPositions = useMemo(() => trail.map((p) => [p.lat, p.lng]), [trail]);
+  const replayPoint = isReplaying && trail[replayIdx] ? trail[replayIdx] : null;
+  const replayPositions = useMemo(
+    () => (isReplaying ? trail.slice(0, replayIdx + 1).map((p) => [p.lat, p.lng]) : []),
+    [isReplaying, trail, replayIdx]
+  );
 
   const vehicleCoord = useMemo(
     () => (hasValidCoord ? { lat, lng, label: currentCode || selectedDevice } : null),
@@ -126,7 +199,7 @@ const GPSTrackingPage = () => {
   const hazardPoints = useMemo(() => {
     const pts = [];
     for (const { container: c, data: d } of allDevicesData) {
-      if (!c || !isValidCoord(d?.latitude, d?.longitude)) continue;
+      if (!c || !isValidGpsCoord(d?.latitude, d?.longitude)) continue;
       if (c.deviceId === selectedDevice) continue;
       const { level } = getVehicleAlertInfo(d, thresholdValues);
       if (level === 'danger' || level === 'warning') {
@@ -187,7 +260,7 @@ const GPSTrackingPage = () => {
           container: c,
           data: allData.find((d) => d.deviceId === c.deviceId) || null,
         }));
-        setAllDevicesData(results.filter((r) => isValidCoord(r.data?.latitude, r.data?.longitude)));
+        setAllDevicesData(results.filter((r) => isValidGpsCoord(r.data?.latitude, r.data?.longitude)));
 
         if (list.length > 0 && list[0]?.deviceId) {
           const firstDevice = list[0].deviceId;
@@ -208,6 +281,7 @@ const GPSTrackingPage = () => {
     };
   }, [isAdmin, isGuest]);
 
+  // Tải thông số mới nhất khi chọn xe
   useEffect(() => {
     if (!selectedDevice || selectedDevice === 'undefined') return;
     let cancelled = false;
@@ -216,36 +290,69 @@ const GPSTrackingPage = () => {
     queueMicrotask(() => {
       if (!cancelled) {
         setData(found?.data || null);
-        setTrail([]);
       }
     });
 
-    Promise.all([
-      api.get('/device-data/latest', { params: { deviceId: selectedDevice } }).catch(() => ({ data: { data: null } })),
-      api.get('/device-data/history', { params: { deviceId: selectedDevice, limit: 60 } }).catch(() => ({ data: { data: [] } })),
-    ]).then(([latestRes, histRes]) => {
-      if (cancelled) return;
-      setData(latestRes.data?.data || found?.data || null);
-
-      const histRows = (histRes.data?.data || [])
-        .slice()
-        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-
-      const pts = [];
-      for (const r of histRows) {
-        if (!isValidCoord(r.latitude, r.longitude)) continue;
-        const prev = pts[pts.length - 1];
-        if (!prev || prev[0] !== r.latitude || prev[1] !== r.longitude) {
-          pts.push([r.latitude, r.longitude]);
-        }
-      }
-      setTrail(pts);
-    });
+    api
+      .get('/device-data/latest', { params: { deviceId: selectedDevice } })
+      .then((latestRes) => {
+        if (!cancelled) setData(latestRes.data?.data || found?.data || null);
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
     };
   }, [selectedDevice]);
+
+  // Tải vệt hành trình theo khung giờ (lên tới 500 điểm)
+  useEffect(() => {
+    if (!selectedDevice || selectedDevice === 'undefined') return;
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setIsReplaying(false);
+        setReplayPaused(false);
+        setReplayIdx(0);
+      }
+    });
+
+    const fromIso = getTrailWindowFromIso(trailWindow);
+    const params = { deviceId: selectedDevice, limit: 500 };
+    if (fromIso) params.from = fromIso;
+
+    api
+      .get('/device-data/history', { params })
+      .then((histRes) => {
+        if (cancelled) return;
+        const pts = buildTrailPoints(histRes.data?.data || [], 500);
+        setTrail(pts);
+      })
+      .catch(() => {
+        if (!cancelled) setTrail([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDevice, trailWindow]);
+
+  // Vòng lặp Phát lại (Replay) hành trình đã đi
+  useEffect(() => {
+    if (!isReplaying || replayPaused || trail.length < 2) return;
+    const stepMs = replaySpeed === 8 ? 80 : replaySpeed === 3 ? 200 : 600;
+    const timer = setInterval(() => {
+      setReplayIdx((cur) => {
+        if (cur >= trail.length - 1) {
+          setReplayPaused(true);
+          return cur;
+        }
+        return cur + 1;
+      });
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [isReplaying, replayPaused, replaySpeed, trail.length]);
 
   useEffect(() => {
     if (!socket) return;
@@ -254,16 +361,10 @@ const GPSTrackingPage = () => {
 
       if (newRecord.deviceId === selectedDeviceRef.current) {
         setData(newRecord);
-        if (isValidCoord(newRecord.latitude, newRecord.longitude)) {
-          setTrail((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last[0] === newRecord.latitude && last[1] === newRecord.longitude) return prev;
-            return [...prev.slice(-119), [newRecord.latitude, newRecord.longitude]];
-          });
-        }
+        setTrail((prev) => appendLiveTrailPoint(prev, newRecord, 500));
       }
 
-      if (isValidCoord(newRecord.latitude, newRecord.longitude)) {
+      if (isValidGpsCoord(newRecord.latitude, newRecord.longitude)) {
         setAllDevicesData((prev) => {
           const idx = prev.findIndex((item) => item.container?.deviceId === newRecord.deviceId);
           if (idx >= 0) {
@@ -284,9 +385,35 @@ const GPSTrackingPage = () => {
   }, [socket]);
 
   const mapCenter = useMemo(
-    () => (isValidCoord(lat, lng) ? [lat, lng] : [10.7769, 106.7009]),
+    () => (isValidGpsCoord(lat, lng) ? [lat, lng] : [10.7769, 106.7009]),
     [lat, lng]
   );
+
+  const startReplay = () => {
+    if (trail.length < 2) return;
+    setShowTrail(true);
+    setFollowVehicle(false);
+    setReplayIdx(0);
+    setReplayPaused(false);
+    setIsReplaying(true);
+    setFitTrailSeq((s) => s + 1);
+  };
+
+  const stopReplay = () => {
+    setIsReplaying(false);
+    setReplayPaused(false);
+    setReplayIdx(0);
+  };
+
+  const handleExportTrailCsv = () => {
+    if (!trail.length) return;
+    const header = 'Thoi gian,Vi do (Lat),Kinh do (Lng),Toc do (km/h)';
+    const lines = trail.map((p) => {
+      const t = new Date(p.ts).toLocaleString('vi-VN');
+      return `"${t}",${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.speed.toFixed(1)}`;
+    });
+    downloadCsvFile(`hanh-trinh-${selectedDevice || 'device'}-${Date.now()}.csv`, [header, ...lines]);
+  };
 
   const activeTile = TILES[tileKey] || TILES.google;
   const lastTime = data?.timestamp
@@ -407,8 +534,12 @@ const GPSTrackingPage = () => {
           unit="°N"
           status={hasValidCoord ? 'ok' : 'neutral'}
           subtitle="Hệ quy chiếu toàn cầu WGS84"
-          footerLabel="Điểm lộ trình lưu"
-          footerRight={<span className="font-mono text-[11px] font-bold text-slate-700">{trail.length} điểm</span>}
+          footerLabel="Hành trình đã đi"
+          footerRight={
+            <span className="font-mono text-[11px] font-bold text-slate-700">
+              {trailStats.pointCount > 1 ? `${trailStats.totalKm} km · ${trail.length} điểm` : `${trail.length} điểm`}
+            </span>
+          }
         />
 
         <StatCard
@@ -500,6 +631,26 @@ const GPSTrackingPage = () => {
 
             <button
               type="button"
+              onClick={() => {
+                setFollowVehicle((f) => {
+                  const next = !f;
+                  if (next) stopReplay();
+                  return next;
+                });
+              }}
+              title="Bản đồ tự động bám theo tọa độ mới của xe khi đang chạy"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                followVehicle && !isReplaying
+                  ? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <LocateFixed className="size-3.5" />
+              <span>Bám theo xe</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowTrail((s) => !s)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 showTrail
@@ -513,6 +664,21 @@ const GPSTrackingPage = () => {
 
             <button
               type="button"
+              onClick={isReplaying ? stopReplay : startReplay}
+              disabled={trail.length < 2}
+              title="Phát lại hành trình thực tế xe đã di chuyển từ A → B"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                isReplaying
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {isReplaying ? <Square className="size-3" /> : <Play className="size-3.5 text-emerald-600" />}
+              <span>{isReplaying ? 'Dừng phát' : 'Phát lại'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTileKey((k) => (k === 'google' ? 'satellite' : 'google'))}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
@@ -522,7 +688,10 @@ const GPSTrackingPage = () => {
 
             <button
               type="button"
-              onClick={() => setFitTrigger((n) => n + 1)}
+              onClick={() => {
+                setFollowVehicle(false);
+                setFitTrigger((n) => n + 1);
+              }}
               disabled={allDevicesData.length === 0}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
@@ -552,6 +721,110 @@ const GPSTrackingPage = () => {
               )}
             </button>
           </div>
+        </div>
+
+        {/* Dải thống kê hành trình thực tế A → B + Bộ lọc khung giờ + Điều khiển Phát lại (Replay) */}
+        <div className="px-4 sm:px-5 py-2 border-b border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 mr-0.5">
+              <Clock className="size-3.5" />
+              Hành trình:
+            </span>
+            {TRAIL_WINDOWS.map((w) => (
+              <button
+                key={w.key}
+                type="button"
+                onClick={() => setTrailWindow(w.key)}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                  trailWindow === w.key
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {w.label}
+              </button>
+            ))}
+            {trail.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowVehicle(false);
+                  setShowTrail(true);
+                  setFitTrailSeq((s) => s + 1);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 cursor-pointer"
+              >
+                Trọn tuyến
+              </button>
+            )}
+            {trail.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportTrailCsv}
+                title="Xuất dữ liệu hành trình GPS ra CSV (Excel)"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <Download className="size-3" />
+                <span>CSV</span>
+              </button>
+            )}
+          </div>
+
+          {isReplaying ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] font-semibold text-emerald-700">
+                Phát lại {replayIdx + 1}/{trail.length}
+                {replayPoint ? ` · ${new Date(replayPoint.ts).toLocaleTimeString('vi-VN')} · ${replayPoint.speed.toFixed(1)} km/h` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (replayPaused && replayIdx >= trail.length - 1) setReplayIdx(0);
+                  setReplayPaused((p) => !p);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                {replayPaused ? <Play className="size-3" /> : <Pause className="size-3" />}
+                <span>{replayPaused ? 'Tiếp tục' : 'Tạm dừng'}</span>
+              </button>
+              {[1, 3, 8].map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setReplaySpeed(sp)}
+                  className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold cursor-pointer ${
+                    replaySpeed === sp
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {sp}x
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={stopReplay}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+              <span>
+                Quãng đường: <strong className="font-mono text-slate-900">{trailStats.totalKm} km</strong>
+              </span>
+              <span>
+                TB / Max:{' '}
+                <strong className="font-mono text-slate-900">
+                  {trailStats.avgSpeedKmH} / {trailStats.maxSpeedKmH} km/h
+                </strong>
+              </span>
+              <span>
+                Thời gian: <strong className="font-mono text-slate-900">{trailStats.durationMin} phút</strong>
+              </span>
+            </div>
+          )}
         </div>
 
         <div
@@ -616,6 +889,10 @@ const GPSTrackingPage = () => {
               center={hasValidCoord ? mapCenter : null}
               focusKey={selectedDevice}
               isFullscreen={isFullscreen}
+              followActive={followVehicle && !isReplaying && !planner.isOpen && !planner.pickMode}
+              onUserDrag={() => setFollowVehicle(false)}
+              trailPositions={trailPositions}
+              fitTrailSeq={fitTrailSeq}
             />
             <FitAllMarkers allDevicesData={allDevicesData} trigger={fitTrigger} />
 
@@ -636,17 +913,54 @@ const GPSTrackingPage = () => {
             />
 
             {/* Vệt lộ trình lịch sử thực tế của xe */}
-            {showTrail && trail.length > 1 && (
+            {showTrail && trailPositions.length > 1 && (
               <>
                 <Polyline
-                  positions={trail}
-                  pathOptions={{ color: '#3b82f6', weight: 9, opacity: 0.18, lineCap: 'round', lineJoin: 'round' }}
+                  positions={trailPositions}
+                  pathOptions={{ color: '#3b82f6', weight: 9, opacity: 0.16, lineCap: 'round', lineJoin: 'round' }}
                 />
                 <Polyline
-                  positions={trail}
+                  positions={trailPositions}
                   pathOptions={{ color: '#2563eb', weight: 3.5, opacity: 0.9, dashArray: '6 4', lineCap: 'round' }}
                 />
               </>
+            )}
+
+            {/* Ghim Điểm xuất phát (A) của vệt hành trình thực tế */}
+            {showTrail && trail.length >= 2 && (
+              <Marker position={[trail[0].lat, trail[0].lng]} icon={routeOriginIcon}>
+                <Popup className="premium-popup">
+                  <div className="text-xs font-sans min-w-[180px]">
+                    <div className="font-bold text-emerald-700">Điểm xuất phát thực tế (A)</div>
+                    <div className="text-slate-600 mt-0.5">
+                      Lúc {new Date(trail[0].ts).toLocaleTimeString('vi-VN')}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-400 mt-1">
+                      {trail[0].lat.toFixed(5)}, {trail[0].lng.toFixed(5)}
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            )}
+
+            {/* Lớp Phát lại hành trình (Replay) */}
+            {isReplaying && replayPositions.length > 1 && (
+              <Polyline
+                positions={replayPositions}
+                pathOptions={{ color: '#10b981', weight: 4.5, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }}
+              />
+            )}
+            {replayPoint && (
+              <Marker position={[replayPoint.lat, replayPoint.lng]} icon={userLocationIcon}>
+                <Popup className="premium-popup">
+                  <div className="text-xs font-sans">
+                    <div className="font-bold text-blue-600">Đang phát lại hành trình</div>
+                    <div className="font-mono text-[11px] text-slate-700 mt-0.5">
+                      {new Date(replayPoint.ts).toLocaleTimeString('vi-VN')} · {replayPoint.speed.toFixed(1)} km/h
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
             )}
 
             {allDevicesData.map(({ container, data: d }) => {
