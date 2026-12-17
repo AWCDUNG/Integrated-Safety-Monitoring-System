@@ -22,13 +22,14 @@ import {
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import api from '../../services/api';
+import api, { getErrorMessage } from '../../services/api';
+import toast from 'react-hot-toast';
 import StatCard from '../../components/ui/StatCard';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import { FitAllMarkers } from '../dashboard/components/MapComponents';
 import { createTruckIcon } from '../dashboard/components/mapIcons';
-import { getVehicleAlertInfo } from '../../lib/thresholds';
+import { getVehicleAlertInfo, useThresholds } from '../../lib/thresholds';
 import useSafeRoutePlanner from '../../hooks/useSafeRoutePlanner';
 import RoutePlannerPanel from '../../components/map/RoutePlannerPanel';
 import RoutePlannerMapLayer from '../../components/map/RoutePlannerMapLayer';
@@ -44,7 +45,6 @@ const TILES = {
   satellite: {
     label: 'Ảnh vệ tinh (Esri)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    subdomains: 'abc',
     attribution: '&copy; Esri',
     maxZoom: 19,
   },
@@ -82,6 +82,7 @@ const MapSyncController = ({ center, focusKey, isFullscreen }) => {
 const GPSTrackingPage = () => {
   const { isAdmin, isGuest } = useAuth();
   const { socket, connected } = useSocket();
+  const { statusOf, hint, values: thresholdValues } = useThresholds();
   const [data, setData] = useState(null);
   const [containers, setContainers] = useState([]);
   const [selectedDevice, setSelectedDevice] = useState('');
@@ -95,6 +96,11 @@ const GPSTrackingPage = () => {
 
   const selectedDeviceRef = useRef('');
   const allDevicesRef = useRef([]);
+  const containersRef = useRef([]);
+
+  useEffect(() => {
+    containersRef.current = containers;
+  }, [containers]);
 
   useEffect(() => {
     selectedDeviceRef.current = selectedDevice;
@@ -120,13 +126,13 @@ const GPSTrackingPage = () => {
     for (const { container: c, data: d } of allDevicesData) {
       if (!c || !isValidCoord(d?.latitude, d?.longitude)) continue;
       if (c.deviceId === selectedDevice) continue;
-      const { level } = getVehicleAlertInfo(d);
+      const { level } = getVehicleAlertInfo(d, thresholdValues);
       if (level === 'danger' || level === 'warning') {
         pts.push({ lat: d.latitude, lng: d.longitude, label: c.code, level });
       }
     }
     return pts;
-  }, [allDevicesData, selectedDevice]);
+  }, [allDevicesData, selectedDevice, thresholdValues]);
 
   const planner = useSafeRoutePlanner({
     vehicleCoord,
@@ -188,7 +194,7 @@ const GPSTrackingPage = () => {
           setData(firstData);
         }
       } catch (err) {
-        console.error('[GPSTracking fetch]', err);
+        if (!cancelled) toast.error(getErrorMessage(err, 'Không tải được dữ liệu GPS phương tiện'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -263,7 +269,7 @@ const GPSTrackingPage = () => {
             updated[idx] = { ...updated[idx], data: newRecord };
             return updated;
           }
-          const matched = containers.find((c) => c.deviceId === newRecord.deviceId);
+          const matched = containersRef.current.find((c) => c.deviceId === newRecord.deviceId);
           return matched ? [...prev, { container: matched, data: newRecord }] : prev;
         });
       }
@@ -273,7 +279,7 @@ const GPSTrackingPage = () => {
     return () => {
       socket.off('newDeviceData', handleNewData);
     };
-  }, [socket, containers]);
+  }, [socket]);
 
   const mapCenter = useMemo(
     () => (isValidCoord(lat, lng) ? [lat, lng] : [10.7769, 106.7009]),
@@ -422,9 +428,9 @@ const GPSTrackingPage = () => {
           label="Tốc độ di chuyển GPS"
           value={typeof data?.speed === 'number' ? data.speed.toFixed(1) : null}
           unit="km/h"
-          status={!data ? 'neutral' : data.speed >= 80 ? 'danger' : data.speed >= 60 ? 'warning' : 'ok'}
+          status={!data ? 'neutral' : statusOf('speed', data?.speed)}
           progress={typeof data?.speed === 'number' ? (data.speed / 120) * 100 : null}
-          subtitle="Ngưỡng: ⚠ 60 · ⛔ 80 km/h"
+          subtitle={hint('speed')}
           footerLabel="Trạng thái lăn bánh"
           footerRight={
             <span className="font-mono text-[11px] font-bold text-slate-700">
@@ -600,7 +606,7 @@ const GPSTrackingPage = () => {
               key={tileKey}
               attribution={activeTile.attribution}
               url={activeTile.url}
-              subdomains={activeTile.subdomains}
+              {...(activeTile.subdomains ? { subdomains: activeTile.subdomains } : {})}
               maxZoom={activeTile.maxZoom}
             />
             <MapSyncController

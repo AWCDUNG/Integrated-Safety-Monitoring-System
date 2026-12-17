@@ -138,7 +138,7 @@ const EnvironmentPage = () => {
   const { data, selectedDevice } = sensor;
   const { statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
-  const hasData = Boolean(data);
+  const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
 
   const { history, setHistory, paused, setPaused } = useDeviceHistory('env', selectedDevice, data, mapEnvRecord, MAX_POINTS);
   const [tab, setTab] = usePersistentState('env:tab', 'temp');

@@ -536,8 +536,7 @@ export default function DashboardMap({
             if (!c || !d?.latitude || !d?.longitude) return null;
             const isSelected =
               selectedContainer?._id === c._id ||
-              selectedContainer?.code === c.code ||
-              selectedContainer === c.name;
+              selectedContainer?.code === c.code;
             const status = getVehicleStatus(d);
             const icon = createTruckIcon(status, isSelected);
 

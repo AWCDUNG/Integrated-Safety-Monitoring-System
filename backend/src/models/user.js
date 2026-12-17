@@ -8,6 +8,7 @@ const userSchema = new mongoose.Schema({
   password: { type: String, required: true, select: false },
   role: { type: mongoose.Schema.Types.ObjectId, ref: 'Role', index: true },
   isActive: { type: Boolean, default: true, index: true },
+  tokenVersion: { type: Number, default: 0 },
   driverProfile: {
     phone: { type: String, trim: true, maxlength: 20, default: '' },
     licenseNumber: { type: String, trim: true, maxlength: 40, default: '' },

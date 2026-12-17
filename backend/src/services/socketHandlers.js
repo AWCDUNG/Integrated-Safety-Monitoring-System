@@ -111,7 +111,19 @@ async function getOnlineUserIds() {
   if (client && isReady()) {
     try {
       const members = await client.sMembers(ONLINE_USERS_SET);
-      members.forEach((id) => set.add(String(id)));
+      const staleIds = [];
+      await Promise.all(
+        members.map(async (rawId) => {
+          const id = String(rawId);
+          if (set.has(id)) return;
+          const activeSockets = await client.sCard(userSocketsKey(id));
+          if (activeSockets > 0) set.add(id);
+          else staleIds.push(id);
+        })
+      );
+      if (staleIds.length > 0) {
+        await client.sRem(ONLINE_USERS_SET, staleIds).catch(() => {});
+      }
     } catch (err) {
       log.warn({ err: err.message }, 'redis_get_online_users_fallback');
     }
@@ -181,6 +193,7 @@ const authMiddleware = async (socket, next) => {
     const state = await getUserState(decoded.id);
     if (!state) return next(new Error('USER_NOT_FOUND'));
     if (!state.a) return next(new Error('ACCOUNT_DISABLED'));
+    if (Number(decoded.tv || 0) < Number(state.v || 0)) return next(new Error('TOKEN_INVALID'));
     if (!state.r) return next(new Error('NO_ROLE'));
 
     socket.userId = String(decoded.id);
@@ -196,8 +209,18 @@ const authMiddleware = async (socket, next) => {
 const onConnection = (io) => async (socket) => {
   const userId = socket.userId;
   socket.allowSend = createSocketLimiter(20, 10000);
+  let hasDisconnected = false;
 
   log.info({ socketId: socket.id, userId, role: socket.roleName }, 'socket_connected');
+
+  // Đăng ký listener trước các lệnh await để không bỏ sót disconnect xảy ra sớm
+  socket.on('disconnect', async () => {
+    hasDisconnected = true;
+    log.info({ socketId: socket.id, userId }, 'socket_disconnected');
+    const becameOffline = await markSocketOffline(userId, socket.id);
+    updateSocketMetrics(io);
+    if (becameOffline) emitPresence(io, userId, false);
+  });
 
   // ===== Room cá nhân =====
   socket.join(`user:${userId}`);
@@ -208,14 +231,25 @@ const onConnection = (io) => async (socket) => {
       socket.join('devices:all');
     } else if (socket.roleName === 'Driver') {
       const c = await Container.findOne({ assignedDriver: userId }).select('deviceId').lean();
-      if (c && c.deviceId) socket.join(`device:${c.deviceId}`);
+      if (!hasDisconnected && c && c.deviceId) socket.join(`device:${c.deviceId}`);
     }
   } catch (err) {
     log.error({ err: err.message, userId }, 'socket_join_device_rooms_error');
   }
 
+  if (hasDisconnected) {
+    await markSocketOffline(userId, socket.id);
+    updateSocketMetrics(io);
+    return;
+  }
+
   // ===== Online (Redis + local) =====
   const becameOnline = await markSocketOnline(userId, socket.id);
+  if (hasDisconnected) {
+    await markSocketOffline(userId, socket.id);
+    updateSocketMetrics(io);
+    return;
+  }
   updateSocketMetrics(io);
   if (becameOnline) emitPresence(io, userId, true);
 
@@ -225,6 +259,7 @@ const onConnection = (io) => async (socket) => {
   socket.on('chat:send', async (data = {}, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};
     try {
+      if (!data || typeof data !== 'object') return reply({ ok: false, error: 'INVALID_PAYLOAD' });
       if (!socket.allowSend()) return reply({ ok: false, error: 'RATE_LIMITED' });
 
       const { conversationId } = data;
@@ -308,12 +343,18 @@ const onConnection = (io) => async (socket) => {
     if (typeof conversationId === 'string') socket.leave(`conv:${conversationId}`);
   });
 
-  socket.on('chat:typing', ({ conversationId, isTyping } = {}) => {
-    if (typeof conversationId !== 'string') return;
-    if (!socket.rooms.has(`conv:${conversationId}`)) return;
-    socket.broadcast.to(`conv:${conversationId}`).emit('chat:typing', {
-      conversationId, userId, isTyping: !!isTyping
-    });
+  socket.on('chat:typing', (payload) => {
+    try {
+      if (!payload || typeof payload !== 'object') return;
+      const { conversationId, isTyping } = payload;
+      if (typeof conversationId !== 'string' || !isObjectId(conversationId)) return;
+      if (!socket.rooms.has(`conv:${conversationId}`)) return;
+      socket.broadcast.to(`conv:${conversationId}`).emit('chat:typing', {
+        conversationId, userId, isTyping: !!isTyping
+      });
+    } catch (err) {
+      log.warn({ err: err.message, userId }, 'chat_typing_error');
+    }
   });
 
   socket.on('chat:getOnlineUsers', async () => {
@@ -326,13 +367,6 @@ const onConnection = (io) => async (socket) => {
     } catch (err) {
       log.error({ err: err.message, userId }, 'chat_get_online_users_error');
     }
-  });
-
-  socket.on('disconnect', async () => {
-    log.info({ socketId: socket.id, userId }, 'socket_disconnected');
-    const becameOffline = await markSocketOffline(userId, socket.id);
-    updateSocketMetrics(io);
-    if (becameOffline) emitPresence(io, userId, false);
   });
 };
 

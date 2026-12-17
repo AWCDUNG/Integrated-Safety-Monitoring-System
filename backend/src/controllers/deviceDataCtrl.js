@@ -1,5 +1,5 @@
 // ★ Redis: latest:{deviceId} (TTL 30s) | containers:active_ids (TTL 60s)
-// ★ Socket rooms: devices:all (Admin/Manager) | device:<deviceId> (Driver của xe đó)
+// ★ Socket rooms: devices:all (Admin/Guest) | device:<deviceId> (Driver của xe đó)
 const DeviceData = require('../models/deviceData');
 const Container = require('../models/container');
 const { redisGet, redisSet, redisMGet } = require('../config/redis');
@@ -20,7 +20,7 @@ const isDeviceId = (v) => typeof v === 'string' && DEVICE_ID_RE.test(v);
 const fail = (res, code, message) => res.status(code).json({ status: 'error', message });
 const serverError = createServerError('deviceDataCtrl');
 
-// Gửi tới Admin/Manager + Driver của xe đó (mỗi socket nhận đúng 1 lần)
+// Gửi tới Admin/Guest + Driver của xe đó (mỗi socket nhận đúng 1 lần)
 const emitDevice = (io, payload) => {
   if (!io) return;
   io.to('devices:all').to(`device:${payload.deviceId}`).emit('newDeviceData', payload);
@@ -139,9 +139,7 @@ exports.postDeviceData = async (req, res) => {
       await Promise.allSettled(payloads.map(p => redisSet(`latest:${p.deviceId}`, p, TTL_LATEST)));
 
       if (payloads.length) {
-        DeviceData.insertMany(payloads, { ordered: false }).catch(err => {
-          log.error({ err: err.message, deviceId }, 'device_data_insert_many_bg_error');
-        });
+        await DeviceData.insertMany(payloads, { ordered: false });
         evaluateAndRecordAlerts(payloads, io).catch(err => {
           log.error({ err: err.message, deviceId }, 'alert_service_bg_error');
         });
@@ -159,9 +157,7 @@ exports.postDeviceData = async (req, res) => {
     emitDevice(io, payload);
     await redisSet(`latest:${deviceId}`, payload, TTL_LATEST);
 
-    DeviceData.create(payload).catch(err => {
-      log.error({ err: err.message, deviceId }, 'device_data_create_bg_error');
-    });
+    await DeviceData.create(payload);
     evaluateAndRecordAlerts([payload], io).catch(err => {
       log.error({ err: err.message, deviceId }, 'alert_service_bg_error');
     });
@@ -188,10 +184,14 @@ exports.getLatestData = async (req, res) => {
 
     const cacheKey = `latest:${deviceId}`;
     const cached = await redisGet(cacheKey);
+    if (cached && cached._empty) {
+      return res.json({ status: 'success', data: null, message: `Chưa có dữ liệu từ ${deviceId}`, _cache: 'HIT' });
+    }
     if (cached) return res.json({ status: 'success', data: cached, _cache: 'HIT' });
 
     const latest = await DeviceData.findOne({ deviceId }).sort({ timestamp: -1 }).lean();
     if (!latest) {
+      await redisSet(cacheKey, { _empty: true }, TTL_LATEST);
       return res.json({ status: 'success', data: null, message: `Chưa có dữ liệu từ ${deviceId}` });
     }
 
@@ -223,7 +223,7 @@ exports.getHistoryData = async (req, res) => {
 };
 
 // ==========================================
-// 4. MỚI NHẤT CỦA TẤT CẢ THIẾT BỊ (Admin/Manager — chặn ở route)
+// 4. MỚI NHẤT CỦA TẤT CẢ THIẾT BỊ (Admin/Guest — chặn ở route)
 // ==========================================
 exports.getAllDevicesLatest = async (req, res) => {
   try {
@@ -235,7 +235,9 @@ exports.getAllDevicesLatest = async (req, res) => {
     const result = [];
     const missingIds = [];
     deviceIds.forEach((dId, idx) => {
-      if (cachedItems && cachedItems[idx]) result.push(cachedItems[idx]);
+      const hit = cachedItems && cachedItems[idx];
+      if (hit && hit._empty) return;
+      if (hit) result.push(hit);
       else missingIds.push(dId);
     });
 
@@ -246,10 +248,17 @@ exports.getAllDevicesLatest = async (req, res) => {
         { $sort: { deviceId: 1, timestamp: -1 } },
         { $group: { _id: '$deviceId', doc: { $first: '$$ROOT' } } },
       ]);
+      const foundSet = new Set();
       aggRows.forEach((row) => {
         if (!row?.doc) return;
+        foundSet.add(row._id);
         result.push(row.doc);
         redisSet(`latest:${row._id}`, row.doc, TTL_LATEST).catch(() => {});
+      });
+      missingIds.forEach((dId) => {
+        if (!foundSet.has(dId)) {
+          redisSet(`latest:${dId}`, { _empty: true }, TTL_LATEST).catch(() => {});
+        }
       });
     }
 

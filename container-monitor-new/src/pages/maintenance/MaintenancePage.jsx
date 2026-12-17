@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { invalidateContainersCache } from '../../hooks/useSensorData';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
+import { toLocalDateInput } from '../../lib/date';
 import {
   Wrench, Plus, Search, Play, CheckCircle2, XCircle, Pencil, Trash2,
   Clock, AlertTriangle, Cpu, Calendar, DollarSign, X, RotateCw,
@@ -28,11 +29,7 @@ const STATUS_META = {
 
 const IOT_SENSORS = ['MQ-2', 'MQ-7', 'DHT11', 'MPU6050', 'Flame', 'Light', 'GPS'];
 
-const toDateInput = (v) => {
-  if (!v) return '';
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
-};
+const toDateInput = (v) => toLocalDateInput(v);
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('vi-VN') : '—');
 const fmtCurrency = (v) => `${Number(v || 0).toLocaleString('vi-VN')} đ`;
@@ -154,7 +151,7 @@ export default function MaintenancePage() {
       notes: item.notes || '',
       status: item.status || 'scheduled',
     });
-    setFormModal({ mode: 'edit', id: item._id });
+    setFormModal({ mode: 'edit', id: item._id, origStatus: item.status || 'scheduled' });
   };
 
   const toggleSensor = (sensor) => {
@@ -183,8 +180,10 @@ export default function MaintenancePage() {
         cost: form.cost === '' ? 0 : Number(form.cost),
         performedBy: form.performedBy.trim(),
         notes: form.notes.trim(),
-        status: form.status,
       };
+      if (formModal.mode === 'create' || form.status !== formModal.origStatus) {
+        payload.status = form.status;
+      }
       if (formModal.mode === 'create') {
         const res = await api.post('/maintenance', payload);
         toast.success(res.data.message || 'Đã tạo phiếu bảo trì');
@@ -668,6 +667,18 @@ export default function MaintenancePage() {
                     </select>
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú kỹ thuật</label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={form.notes}
+                  onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Ghi chú tình trạng thiết bị, vật tư thay thế..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

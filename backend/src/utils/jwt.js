@@ -10,9 +10,9 @@ const getSecret = () => {
   return secret;
 };
 
-const generateToken = (userId, roleId) => {
+const generateToken = (userId, roleId, tokenVersion = 0) => {
   return jwt.sign(
-    { id: String(userId), role: String(roleId) },
+    { id: String(userId), role: String(roleId), tv: Number(tokenVersion) || 0 },
     getSecret(),
     { algorithm: ALGORITHM, expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
   );

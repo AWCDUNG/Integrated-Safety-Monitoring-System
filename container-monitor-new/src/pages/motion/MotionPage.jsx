@@ -177,7 +177,7 @@ const MotionPage = () => {
   const { statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
 
-  const hasData = Boolean(data);
+  const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
   const shock = Boolean(data?.shockDetected);
   const vib = Boolean(data?.vibration);
   const deviceStatus = hasData ? (shock ? 'danger' : data?.motionStatus === 'RUNG_NHE' ? 'warning' : 'ok') : 'neutral';
@@ -206,10 +206,12 @@ const MotionPage = () => {
     lastVib: null,
   });
 
+  const hasActiveTimers = Boolean(counts.lastShock || counts.lastVib);
   useEffect(() => {
+    if (!hasActiveTimers) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasActiveTimers]);
 
   const motionStatusVal = data?.motionStatus ?? '—';
 
@@ -245,11 +247,12 @@ const MotionPage = () => {
   }, [devKey, shock, vib, motionStatusVal, hasData, paused, setCounts, setEvents]);
 
   useEffect(() => {
+    if (!hasData) return;
     const overallKey = `motion:prevOverall:${devKey}`;
     const prevO = getPersistentValue(overallKey, 0);
     if (alarmOn && !paused && overall === 2 && prevO < 2) beep();
     setPersistentValue(overallKey, overall);
-  }, [devKey, overall, alarmOn, paused]);
+  }, [devKey, hasData, overall, alarmOn, paused]);
 
   const prev = history.length >= 2 ? history[history.length - 2] : null;
   const last = history.length ? history[history.length - 1] : null;

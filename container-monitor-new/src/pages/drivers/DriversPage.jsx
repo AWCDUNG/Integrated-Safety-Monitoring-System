@@ -13,6 +13,7 @@ import { invalidateContainersCache } from '../../hooks/useSensorData';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
 import StatusBadge from '../../components/ui/StatusBadge';
+import { toLocalDateInput } from '../../lib/date';
 
 const FILTERS = [
   { key: 'all', label: 'Tất cả' },
@@ -21,7 +22,7 @@ const FILTERS = [
   { key: 'expiring', label: 'GPLX / Chứng chỉ sắp hết hạn' },
 ];
 
-const toDateInput = (iso) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+const toDateInput = (iso) => toLocalDateInput(iso);
 
 function getExpiryStatus(dateVal, nowMs) {
   if (!dateVal) return null;

@@ -111,10 +111,11 @@ exports.getSchedules = async (req, res) => {
     const limit = toInt(req.query.limit, 50, 1, 200);
 
     const filter = {};
+    let driverContainer = null;
     if (role === 'Driver') {
-      const myContainer = await getDriverContainer(req.user.id);
+      driverContainer = await getDriverContainer(req.user.id);
       filter.$or = [{ driver: req.user.id }];
-      if (myContainer?._id) filter.$or.push({ container: myContainer._id });
+      if (driverContainer?._id) filter.$or.push({ container: driverContainer._id });
     } else if (containerId && containerId !== 'all') {
       if (!isObjectId(containerId)) return fail(res, 400, 'containerId không hợp lệ!');
       filter.container = containerId;
@@ -145,9 +146,8 @@ exports.getSchedules = async (req, res) => {
     let scopeMatch = {};
     if (role === 'Driver') {
       const uid = isObjectId(String(req.user.id)) ? new mongoose.Types.ObjectId(String(req.user.id)) : req.user.id;
-      const myC = await getDriverContainer(req.user.id);
       const orList = [{ driver: uid }];
-      if (myC?._id) orList.push({ container: myC._id });
+      if (driverContainer?._id) orList.push({ container: driverContainer._id });
       scopeMatch = { $or: orList };
     }
 
@@ -265,6 +265,9 @@ exports.createSchedule = async (req, res) => {
     if (body.eta && !eta) return fail(res, 400, 'Thời gian dự kiến đến (ETA) không hợp lệ!');
     if (!eta && estimatedMinutes) {
       eta = new Date(departureTime.getTime() + estimatedMinutes * 60000);
+    }
+    if (eta && eta < departureTime) {
+      return fail(res, 400, 'Thời gian dự kiến đến (ETA) không được nhỏ hơn thời gian khởi hành!');
     }
 
     if (status === 'in_progress') {
@@ -386,8 +389,19 @@ exports.updateSchedule = async (req, res) => {
       doc.eta = body.eta ? toDate(body.eta) : null;
       if (body.eta && !doc.eta) return fail(res, 400, 'ETA không hợp lệ!');
     }
-    if (body.distanceKm !== undefined) doc.distanceKm = toNumOrNull(body.distanceKm);
-    if (body.estimatedMinutes !== undefined) doc.estimatedMinutes = toNumOrNull(body.estimatedMinutes);
+    if (doc.eta && doc.eta < doc.departureTime) {
+      return fail(res, 400, 'Thời gian dự kiến đến (ETA) không được nhỏ hơn thời gian khởi hành!');
+    }
+    if (body.distanceKm !== undefined) {
+      const dist = toNumOrNull(body.distanceKm);
+      if (dist !== null && dist < 0) return fail(res, 400, 'Quãng đường (km) phải >= 0!');
+      doc.distanceKm = dist;
+    }
+    if (body.estimatedMinutes !== undefined) {
+      const mins = toNumOrNull(body.estimatedMinutes);
+      if (mins !== null && mins < 0) return fail(res, 400, 'Thời gian dự kiến (phút) phải >= 0!');
+      doc.estimatedMinutes = mins;
+    }
     if (body.notes !== undefined) {
       doc.notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
     }
@@ -404,12 +418,40 @@ exports.updateSchedule = async (req, res) => {
       }
     }
 
+    if (doc.status === 'planned' || doc.status === 'in_progress') {
+      if (doc.status === 'in_progress' && body.driverId !== undefined && doc.driver) {
+        const running = await Trip.findOne({
+          _id: { $ne: doc._id },
+          status: 'in_progress',
+          driver: doc.driver,
+        }).select('tripCode').lean();
+        if (running) {
+          return fail(res, 409, `Tài xế đang chạy chuyến "${running.tripCode}", không thể gán thêm!`);
+        }
+      }
+      const overlap = await findScheduleConflict({
+        containerId: doc.container,
+        driverId: doc.driver,
+        start: doc.departureTime,
+        end: doc.eta,
+        excludeId: doc._id,
+      });
+      if (overlap) {
+        return fail(res, 409, `Trùng khung giờ với chuyến "${overlap.tripCode}" (${overlap.containerCode})!`);
+      }
+    }
+
     await doc.save();
 
     const updated = await Trip.findById(doc._id)
       .populate('container', 'code name deviceId licensePlate status')
       .populate('driver', 'name email driverProfile.phone')
       .lean();
+
+    const io = req.app?.get?.('io');
+    if (io) {
+      io.to('devices:all').to(`device:${updated.deviceId}`).emit('schedule:updated', updated);
+    }
 
     res.json({ status: 'success', message: `Đã cập nhật chuyến "${updated.tripCode}"`, data: updated });
   } catch (error) {
@@ -428,6 +470,10 @@ exports.updateScheduleStatus = async (req, res) => {
 
     const doc = await Trip.findById(id);
     if (!doc) return fail(res, 404, 'Chuyến không tồn tại!');
+
+    if (['completed', 'cancelled'].includes(doc.status) && nextStatus !== doc.status) {
+      return fail(res, 400, `Chuyến "${doc.tripCode}" đã ${doc.status === 'completed' ? 'hoàn thành' : 'hủy'}, không thể chuyển sang trạng thái khác!`);
+    }
 
     if (req.user?.roleName === 'Driver') {
       const myContainer = await getDriverContainer(req.user.id);

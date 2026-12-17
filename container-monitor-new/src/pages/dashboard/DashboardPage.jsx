@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import api from '../../services/api';
+import toast from 'react-hot-toast';
 import { useThresholds, worse, fromDeviceAlert, getVehicleAlertInfo } from '../../lib/thresholds';
 import CommandCenter from './components/CommandCenter';
 import VehicleStrip from './components/VehicleStrip';
@@ -86,7 +87,7 @@ function KpiCard({ icon: Icon, tone = 'blue', label, value, unit, subtitle, onCl
 const DashboardPage = () => {
   const { isAdmin, isGuest } = useAuth();
   const { socket, connected } = useSocket();
-  const { statusOf, hint } = useThresholds();
+  const { values: thresholdValues, statusOf, hint } = useThresholds();
   const navigate = useNavigate();
 
   const [containers, setContainers] = useState([]);
@@ -122,9 +123,10 @@ const DashboardPage = () => {
     const cached = allDevicesRef.current.find((v) => v.container?._id === c._id)?.data;
     if (cached) {
       setData(cached);
-      if (cached.timestamp) setLastUpdated(formatTime(cached.timestamp));
+      setLastUpdated(cached.timestamp ? formatTime(cached.timestamp) : null);
     } else {
       setData(null);
+      setLastUpdated(null);
       if (c.deviceId) {
         api
           .get('/device-data/latest', { params: { deviceId: c.deviceId } })
@@ -303,12 +305,8 @@ const DashboardPage = () => {
           setRouteCoords([origin, [d.latitude, d.longitude]]);
           setRouteInfo({ distance: '—', duration: '—', container: container.code, fallback: true });
         }
-      } catch {
-        const firstGps = allDevicesRef.current.find((item) => item.data?.latitude && item.data?.longitude)?.data;
-        const origin = firstGps ? [firstGps.latitude, firstGps.longitude] : [10.7769, 106.7009];
-        const target = [d.latitude, d.longitude];
-        setRouteCoords([origin, target]);
-        setRouteInfo({ distance: '—', duration: '—', container: container.code, fallback: true });
+      } catch (err) {
+        toast.error(err?.message || 'Không lấy được vị trí GPS trình duyệt (cần HTTPS hoặc cấp quyền vị trí)');
       }
     },
     [userLocation]
@@ -347,7 +345,7 @@ const DashboardPage = () => {
 
     for (const item of allDevicesData) {
       if (item.data) reportingCount += 1;
-      const { level } = getVehicleAlertInfo(item.data);
+      const { level } = getVehicleAlertInfo(item.data, thresholdValues);
       if (level === 'danger') dangerCount += 1;
       else if (level === 'warning') warningCount += 1;
       else if (level === 'ok') okCount += 1;
@@ -362,7 +360,7 @@ const DashboardPage = () => {
       okCount,
       alertVehicles: dangerCount + warningCount,
     };
-  }, [containers, allDevicesData]);
+  }, [containers, allDevicesData, thresholdValues]);
 
   // Trạng thái tổng thể của xe đang chọn
   const overall = useMemo(() => {

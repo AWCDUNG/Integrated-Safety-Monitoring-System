@@ -1,17 +1,24 @@
 // src/hooks/usePersistentState.js
 // State nằm ở module (ngoài component) nên KHÔNG bị mất khi chuyển trang / unmount.
 // Dùng như useState, thêm tham số đầu là key duy nhất.
-// State nằm ở module (ngoài component) nên KHÔNG bị mất khi chuyển trang / unmount.
-// Dùng như useState, thêm tham số đầu là key duy nhất.
 import { useCallback, useEffect, useState } from 'react';
 
 const store = new Map();
 const listeners = new Map();
+const resetHooks = new Set();
+
+export function onResetPersistentState(fn) {
+  if (typeof fn === 'function') resetHooks.add(fn);
+  return () => resetHooks.delete(fn);
+}
 
 // Gọi khi login/logout để không rò state giữa các tài khoản
 export function resetPersistentState() {
   store.clear();
   listeners.forEach((set) => set.forEach((fn) => fn()));
+  resetHooks.forEach((fn) => {
+    try { fn(); } catch { /* bỏ qua */ }
+  });
 }
 
 export function usePersistentState(key, initial) {
@@ -38,13 +45,6 @@ export function usePersistentState(key, initial) {
   }, [key]);
 
   return [store.get(key), setValue];
-}
-
-// Thay cho useRef: giá trị sống qua các lần chuyển trang.
-export function usePersistentRef(key, initial) {
-  const k = `ref:${key}`;
-  if (!store.has(k)) store.set(k, { current: initial });
-  return store.get(k);
 }
 
 export function getPersistentValue(key, fallback = null) {

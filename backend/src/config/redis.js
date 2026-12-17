@@ -7,6 +7,9 @@ const { createModuleLogger } = require('../utils/logger');
 
 const log = createModuleLogger('redis');
 let client = null;
+const readyCallbacks = new Set();
+let adapterSubClient = null;
+let adapterAttachPromise = null;
 
 const connectRedis = async () => {
   if (client) return;
@@ -21,7 +24,16 @@ const connectRedis = async () => {
     },
   });
 
-  client.on('ready', () => log.info({ url }, 'redis_ready'));
+  client.on('ready', () => {
+    log.info({ url }, 'redis_ready');
+    for (const cb of readyCallbacks) {
+      try {
+        cb(client);
+      } catch (err) {
+        log.error({ err: err.message }, 'redis_ready_hook_error');
+      }
+    }
+  });
   client.on('error', (err) => log.error({ err: err.message }, 'redis_error'));
   client.on('reconnecting', () => log.warn('redis_reconnecting'));
   client.on('end', () => log.warn('redis_closed'));
@@ -113,31 +125,47 @@ const redisMGet = async (keys) => {
   }
 };
 
-// Gắn @socket.io/redis-adapter để đồng bộ room & broadcast giữa nhiều tiến trình Backend
+const onRedisReady = (cb) => {
+  if (typeof cb === 'function') readyCallbacks.add(cb);
+  return () => readyCallbacks.delete(cb);
+};
+
+// Gắn @socket.io/redis-adapter để đồng bộ room & broadcast giữa nhiều tiến trình Backend (idempotent)
 const attachSocketRedisAdapter = async (io) => {
   if (!io || !isReady() || !client) return null;
-  let subClient = null;
-  try {
-    const { createAdapter } = require('@socket.io/redis-adapter');
-    subClient = client.duplicate();
-    subClient.on('error', (err) => log.error({ err: err.message }, 'redis_adapter_sub_error'));
-    await subClient.connect();
-    io.adapter(createAdapter(client, subClient));
-    log.info('socket_redis_adapter_attached');
-    return subClient;
-  } catch (err) {
-    log.warn({ err: err.message }, 'socket_redis_adapter_fallback_memory');
-    if (subClient) {
-      await subClient.quit().catch(() => {});
+  if (adapterSubClient && adapterSubClient.isReady) return adapterSubClient;
+  if (adapterAttachPromise) return adapterAttachPromise;
+
+  adapterAttachPromise = (async () => {
+    let subClient = null;
+    try {
+      const { createAdapter } = require('@socket.io/redis-adapter');
+      subClient = client.duplicate();
+      subClient.on('error', (err) => log.error({ err: err.message }, 'redis_adapter_sub_error'));
+      await subClient.connect();
+      io.adapter(createAdapter(client, subClient));
+      adapterSubClient = subClient;
+      log.info('socket_redis_adapter_attached');
+      return subClient;
+    } catch (err) {
+      log.warn({ err: err.message }, 'socket_redis_adapter_fallback_memory');
+      if (subClient) {
+        await subClient.quit().catch(() => {});
+      }
+      return null;
+    } finally {
+      adapterAttachPromise = null;
     }
-    return null;
-  }
+  })();
+
+  return adapterAttachPromise;
 };
 
 module.exports = {
   connectRedis,
   getClient,
   isReady,
+  onRedisReady,
   redisGet,
   redisSet,
   redisDel,

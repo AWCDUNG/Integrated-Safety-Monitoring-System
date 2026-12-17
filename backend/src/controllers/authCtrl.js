@@ -8,7 +8,7 @@ const OTP = require('../models/otp'); // fallback khi Redis không có
 const { sendEmailOTP } = require('../services/email');
 const { generateToken } = require('../utils/jwt');
 const { invalidateUserState } = require('../middlewares/auth');
-const { redisGet, redisSet, redisDel, isReady } = require('../config/redis');
+const { redisGet, redisSet, redisDel, getClient, isReady } = require('../config/redis');
 const { isString, isEmail, normEmail } = require('../utils/validate');
 const { createModuleLogger, createServerError } = require('../utils/logger');
 
@@ -18,6 +18,68 @@ const isProd = process.env.NODE_ENV === 'production';
 const BCRYPT_COST = 12;
 const OTP_TTL = 300;      // 5 phút
 const MAX_OTP_TRIES = 5;
+
+const OTP_TRY_SCRIPT = `
+local c = redis.call('INCR', KEYS[1])
+if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return c
+`;
+
+async function verifyAndConsumeOtp({ purpose, email, inputOtp, redisPrefix }) {
+  const otpKey = `${redisPrefix}_otp:${email}`;
+  const triesKey = `${redisPrefix}_try:${email}`;
+
+  if (isReady()) {
+    try {
+      const tries = Number(await redisGet(triesKey)) || 0;
+      if (tries >= MAX_OTP_TRIES) {
+        await Promise.allSettled([redisDel(otpKey), OTP.deleteMany({ email, purpose })]);
+        return { ok: false, status: 429, message: 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!' };
+      }
+
+      const stored = await redisGet(otpKey);
+      if (stored !== null && stored !== undefined) {
+        if (safeEqual(stored, inputOtp)) {
+          return { ok: true, otpKey, triesKey };
+        }
+        const client = getClient();
+        const nextTries = client
+          ? Number(await client.eval(OTP_TRY_SCRIPT, { keys: [triesKey], arguments: [String(OTP_TTL)] }))
+          : tries + 1;
+        await OTP.updateOne({ email, purpose }, { $inc: { tries: 1 } }).catch(() => {});
+        if (nextTries >= MAX_OTP_TRIES) {
+          await Promise.allSettled([redisDel(otpKey), OTP.deleteMany({ email, purpose })]);
+          return { ok: false, status: 429, message: 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!' };
+        }
+        return { ok: false, status: 400, message: 'Mã OTP không hợp lệ hoặc đã hết hạn (quá 5 phút)!' };
+      }
+    } catch (err) {
+      log.warn({ err: err.message, email, purpose }, 'redis_verify_otp_fallback');
+    }
+  }
+
+  // Fallback MongoDB (vẫn theo dõi giới hạn MAX_OTP_TRIES chống brute-force)
+  const doc = await OTP.findOne({ email, purpose }).select('otp tries').lean();
+  if (!doc) {
+    return { ok: false, status: 400, message: 'Mã OTP không hợp lệ hoặc đã hết hạn (quá 5 phút)!' };
+  }
+  if ((doc.tries || 0) >= MAX_OTP_TRIES) {
+    await OTP.deleteMany({ email, purpose }).catch(() => {});
+    return { ok: false, status: 429, message: 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!' };
+  }
+  if (safeEqual(doc.otp, inputOtp)) {
+    return { ok: true, otpKey, triesKey };
+  }
+  const updatedTries = (doc.tries || 0) + 1;
+  if (updatedTries >= MAX_OTP_TRIES) {
+    await OTP.deleteMany({ email, purpose }).catch(() => {});
+    return { ok: false, status: 429, message: 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!' };
+  }
+  await OTP.updateOne({ _id: doc._id }, { $inc: { tries: 1 } }).catch(() => {});
+  return { ok: false, status: 400, message: 'Mã OTP không hợp lệ hoặc đã hết hạn (quá 5 phút)!' };
+}
 
 // ★ BẢO MẬT: Cho phép người dùng tự đăng ký làm Tài xế (Driver) hoặc Khách (Guest - Chỉ xem).
 // Riêng vai trò Admin cao nhất khóa chặt, chỉ Admin hiện tại mới có quyền cấp.
@@ -116,38 +178,13 @@ exports.register = async (req, res) => {
       return fail(res, 400, 'Email này đã được sử dụng!');
     }
 
-    // ----- Xác thực OTP (giới hạn số lần thử) -----
+    // ----- Xác thực OTP (giới hạn số lần thử cả Redis lẫn MongoDB fallback) -----
     const inputOtp = otp.trim().toUpperCase();
-    const otpKey = `otp:${email}`;
-    const triesKey = `otp_try:${email}`;
-    let otpValid = false;
-
-    if (isReady()) {
-      try {
-        const tries = Number(await redisGet(triesKey)) || 0;
-        if (tries >= MAX_OTP_TRIES) {
-          await redisDel(otpKey);
-          return fail(res, 429, 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!');
-        }
-        const stored = await redisGet(otpKey);
-        if (stored !== null && stored !== undefined) {
-          otpValid = safeEqual(stored, inputOtp);
-          if (!otpValid) await redisSet(triesKey, tries + 1, OTP_TTL);
-        } else {
-          // Redis không có OTP (có thể lưu bị lỗi) → thử MongoDB
-          otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'register' }));
-        }
-      } catch (err) {
-        log.warn({ err: err.message, email }, 'redis_verify_otp_fallback');
-        otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'register' }));
-      }
-    } else {
-      otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'register' }));
+    const otpCheck = await verifyAndConsumeOtp({ purpose: 'register', email, inputOtp, redisPrefix: 'otp' });
+    if (!otpCheck.ok) {
+      return fail(res, otpCheck.status, otpCheck.message);
     }
-
-    if (!otpValid) {
-      return fail(res, 400, 'Mã OTP không hợp lệ hoặc đã hết hạn (quá 5 phút)!');
-    }
+    const { otpKey, triesKey } = otpCheck;
 
     const selectedRole = await Role.findOne({ name: selectedRoleName }).select('_id').lean();
     if (!selectedRole) {
@@ -209,7 +246,7 @@ exports.login = async (req, res) => {
       return fail(res, 403, 'Tài khoản chưa được cấp chức vụ. Liên hệ quản trị viên!');
     }
 
-    const token = generateToken(user._id, user.role._id);
+    const token = generateToken(user._id, user.role._id, user.tokenVersion);
 
     res.status(200).json({
       message: 'Đăng nhập thành công!',
@@ -258,7 +295,7 @@ exports.guestLogin = async (_req, res) => {
       return fail(res, 403, 'Chế độ Khách trải nghiệm nhanh hiện đang tạm khóa bởi Quản trị viên!');
     }
 
-    const token = generateToken(guestUser._id, guestRole._id);
+    const token = generateToken(guestUser._id, guestRole._id, guestUser.tokenVersion);
     res.status(200).json({
       message: 'Đã vào chế độ Khách tham quan (Chỉ xem)!',
       token,
@@ -286,7 +323,7 @@ exports.getMe = async (req, res) => {
       return res.status(404).json({ status: 'error', message: 'Không tìm thấy người dùng!' });
     }
     if (!user.isActive) {
-      return res.status(403).json({ status: 'error', message: 'Tài khoản đã bị vô hiệu hóa!' });
+      return res.status(403).json({ status: 'error', code: 'ACCOUNT_DISABLED', message: 'Tài khoản đã bị vô hiệu hóa!' });
     }
 
     const roleName = user.role ? user.role.name : 'Chưa phân quyền';
@@ -329,13 +366,11 @@ exports.requestResetOTP = async (req, res) => {
     }
 
     const user = await User.findOne({ email }).select('_id isActive').lean();
-    if (!user) {
+    if (!user || !user.isActive) {
       if (isProd) {
-        return res.status(200).json({ message: 'Nếu email tồn tại trong hệ thống, mã OTP đã được gửi!' });
+        return res.status(200).json({ message: 'Nếu email tồn tại và đang hoạt động, mã OTP đã được gửi!' });
       }
-      return fail(res, 404, 'Không tìm thấy tài khoản với email này!');
-    }
-    if (!user.isActive) {
+      if (!user) return fail(res, 404, 'Không tìm thấy tài khoản với email này!');
       return fail(res, 403, 'Tài khoản đã bị vô hiệu hóa. Liên hệ quản trị viên!');
     }
 
@@ -393,39 +428,17 @@ exports.resetPassword = async (req, res) => {
     if (!user) return fail(res, 400, 'Mã OTP không hợp lệ hoặc đã hết hạn!');
     if (!user.isActive) return fail(res, 403, 'Tài khoản đã bị vô hiệu hóa!');
 
-    const otpKey = `fp_otp:${email}`;
-    const triesKey = `fp_try:${email}`;
-    let otpValid = false;
-
-    if (isReady()) {
-      try {
-        const tries = Number(await redisGet(triesKey)) || 0;
-        if (tries >= MAX_OTP_TRIES) {
-          await redisDel(otpKey);
-          return fail(res, 429, 'Nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới!');
-        }
-        const stored = await redisGet(otpKey);
-        if (stored !== null && stored !== undefined) {
-          otpValid = safeEqual(stored, inputOtp);
-          if (!otpValid) await redisSet(triesKey, tries + 1, OTP_TTL);
-        } else {
-          otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'reset' }));
-        }
-      } catch (err) {
-        log.warn({ err: err.message, email }, 'redis_verify_reset_otp_fallback');
-        otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'reset' }));
-      }
-    } else {
-      otpValid = !!(await OTP.exists({ email, otp: inputOtp, purpose: 'reset' }));
+    const otpCheck = await verifyAndConsumeOtp({ purpose: 'reset', email, inputOtp, redisPrefix: 'fp' });
+    if (!otpCheck.ok) {
+      return fail(res, otpCheck.status, otpCheck.message);
     }
-
-    if (!otpValid) {
-      return fail(res, 400, 'Mã OTP không hợp lệ hoặc đã hết hạn (quá 5 phút)!');
-    }
+    const { otpKey, triesKey } = otpCheck;
 
     const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_COST);
-    await User.findByIdAndUpdate(user._id, { $set: { password: hashedPassword } });
+    await User.findByIdAndUpdate(user._id, { $set: { password: hashedPassword }, $inc: { tokenVersion: 1 } });
     await invalidateUserState(user._id);
+    const io = req.app?.get?.('io');
+    if (io) io.in(`user:${String(user._id)}`).disconnectSockets(true);
 
     if (isReady()) {
       await Promise.allSettled([redisDel(otpKey), redisDel(triesKey)]);
@@ -462,8 +475,11 @@ exports.changePassword = async (req, res) => {
     if (!isMatch) return fail(res, 400, 'Mật khẩu hiện tại không chính xác!');
 
     user.password = await bcrypt.hash(newPassword, BCRYPT_COST);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
     await invalidateUserState(user._id);
+    const io = req.app?.get?.('io');
+    if (io) io.in(`user:${String(user._id)}`).disconnectSockets(true);
 
     res.json({ status: 'success', message: 'Đã cập nhật mật khẩu thành công!' });
   } catch (error) {

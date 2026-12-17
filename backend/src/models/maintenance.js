@@ -49,6 +49,7 @@ const maintenanceSchema = new mongoose.Schema(
 
 maintenanceSchema.index({ status: 1, scheduledDate: 1 });
 maintenanceSchema.index({ container: 1, createdAt: -1 });
+maintenanceSchema.index({ deviceId: 1, scheduledDate: 1 });
 
 module.exports = mongoose.model('Maintenance', maintenanceSchema);
 module.exports.VALID_TYPES = VALID_TYPES;

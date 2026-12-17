@@ -4,9 +4,10 @@
 import { useEffect } from 'react';
 import api from '@/services/api';
 import { useAuth } from '@/contexts/AuthContext';
-import { usePersistentState } from './usePersistentState';
+import { onResetPersistentState, usePersistentState } from './usePersistentState';
 
 const hydratedDevices = new Set();
+onResetPersistentState(() => hydratedDevices.clear());
 
 export default function useDeviceHistory(namespace, deviceId, data, mapRecord, maxPoints = 120) {
   const { user } = useAuth();
@@ -16,10 +17,11 @@ export default function useDeviceHistory(namespace, deviceId, data, mapRecord, m
   const [history, setHistory] = usePersistentState(`${namespace}:history:${keySuffix}`, []);
   const [paused, setPaused] = usePersistentState(`${namespace}:paused:${keySuffix}`, false);
 
+  const hKey = `${userId}:${namespace}:${deviceId}`;
+
   // Tải lịch sử ban đầu từ MongoDB khi lần đầu mở xe này (khóa theo userId)
   useEffect(() => {
     if (!deviceId || deviceId === 'undefined') return;
-    const hKey = `${userId}:${namespace}:${deviceId}`;
     if (hydratedDevices.has(hKey)) return;
     hydratedDevices.add(hKey);
 
@@ -44,7 +46,7 @@ export default function useDeviceHistory(namespace, deviceId, data, mapRecord, m
       });
 
     return () => { cancelled = true; };
-  }, [userId, namespace, deviceId, mapRecord, maxPoints, setHistory]);
+  }, [hKey, deviceId, mapRecord, maxPoints, setHistory]);
 
   // Ghi thêm điểm mới từ latest / Socket.IO
   useEffect(() => {

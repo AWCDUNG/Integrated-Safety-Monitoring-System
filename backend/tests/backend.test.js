@@ -180,7 +180,7 @@ describe('5. Middleware Auth & Phân quyền RBAC (auth.js)', () => {
       }),
     });
 
-    const guard = authMiddleware.checkRole(['Admin', 'Manager']);
+    const guard = authMiddleware.checkRole(['Admin']);
 
     const resDriver = createMockRes();
     let driverAllowed = false;
@@ -781,5 +781,156 @@ describe('15. Socket.IO Presence đa tiến trình & Fallback In-Memory (socketH
     assert.equal(await isUserOnline('user_multi_1'), false);
     assert.equal((await getOnlineUserIds()).has('user_multi_1'), false);
     onlineUsers.clear();
+  });
+
+  it('chat:typing nhận payload null không gây TypeError làm sập server', async () => {
+    const Conversation = require('../src/models/conversation');
+    const origConvFind = Conversation.find;
+    Conversation.find = () => ({ select: () => ({ lean: async () => [] }) });
+
+    const handlers = {};
+    const fakeSocket = {
+      id: 'sock_typing_test',
+      userId: 'u_typing_test',
+      roleName: 'Guest',
+      rooms: new Set(['user:u_typing_test']),
+      join: (r) => fakeSocket.rooms.add(r),
+      leave: (r) => fakeSocket.rooms.delete(r),
+      on: (ev, fn) => { handlers[ev] = fn; },
+      broadcast: { to: () => ({ emit: () => {} }) },
+    };
+    const fakeIo = {
+      engine: { clientsCount: 1 },
+      to: () => ({ emit: () => {} }),
+    };
+
+    try {
+      const { setupSocket } = require('../src/services/socketHandlers');
+      let connCb = null;
+      setupSocket({
+        use: () => {},
+        on: (ev, fn) => { if (ev === 'connection') connCb = fn; },
+        engine: fakeIo.engine,
+        to: fakeIo.to,
+      });
+      assert.equal(typeof connCb, 'function');
+      await connCb(fakeSocket);
+
+      assert.doesNotThrow(() => handlers['chat:typing'](null));
+      assert.doesNotThrow(() => handlers['chat:typing']('bad-payload'));
+      assert.doesNotThrow(() => handlers['chat:typing']({ conversationId: 'invalid-id', isTyping: true }));
+    } finally {
+      Conversation.find = origConvFind;
+      await cleanupInstancePresence();
+      onlineUsers.clear();
+    }
+  });
+});
+
+describe('16. Bảo mật Gói A — tokenVersion, phân quyền tệp /uploads & chat:unreadUpdate', () => {
+  const User = require('../src/models/user');
+  const Conversation = require('../src/models/conversation');
+  const Message = require('../src/models/message');
+  const authMiddleware = require('../src/middlewares/auth');
+  const uploadCtrl = require('../src/controllers/uploadCtrl');
+  const chatCtrl = require('../src/controllers/chatCtrl');
+  const { generateToken } = require('../src/utils/jwt');
+
+  it('verifyToken từ chối JWT cũ khi user.tokenVersion đã tăng (đổi/reset mật khẩu)', async () => {
+    const savedSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'unit_test_secret_key_with_at_least_32_characters_long';
+    const origFindById = User.findById;
+
+    const uid = '507f1f77bcf86cd799439091';
+    const rid = '507f1f77bcf86cd799439092';
+    User.findById = () => ({
+      select: () => ({
+        lean: async () => ({ _id: uid, isActive: true, role: rid, tokenVersion: 2 }),
+      }),
+    });
+
+    try {
+      const oldToken = generateToken(uid, rid, 1);
+      const resOld = createMockRes();
+      let passedOld = false;
+      await authMiddleware.verifyToken({ headers: { authorization: `Bearer ${oldToken}` } }, resOld, () => { passedOld = true; });
+      assert.equal(resOld.statusCode, 401);
+      assert.equal(resOld.body?.code, 'TOKEN_INVALID');
+      assert.equal(passedOld, false);
+
+      const newToken = generateToken(uid, rid, 2);
+      const resNew = createMockRes();
+      let passedNew = false;
+      await authMiddleware.verifyToken({ headers: { authorization: `Bearer ${newToken}` } }, resNew, () => { passedNew = true; });
+      assert.equal(passedNew, true);
+    } finally {
+      User.findById = origFindById;
+      if (savedSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = savedSecret;
+    }
+  });
+
+  it('uploadCtrl.serveFile chặn người dùng không thuộc hội thoại tải tệp đính kèm (403)', async () => {
+    const origMsgFindOne = Message.findOne;
+    const origConvExists = Conversation.exists;
+
+    Message.findOne = () => ({
+      select: () => ({
+        lean: async () => ({ conversation: '507f1f77bcf86cd7994390aa' }),
+      }),
+    });
+    Conversation.exists = async () => null;
+
+    try {
+      const res = createMockRes();
+      await uploadCtrl.serveFile(
+        { params: { filename: '550e8400-e29b-41d4-a716-446655440000.png' }, user: { id: 'intruder1' } },
+        res
+      );
+      assert.equal(res.statusCode, 403);
+    } finally {
+      Message.findOne = origMsgFindOne;
+      Conversation.exists = origConvExists;
+    }
+  });
+
+  it('chatCtrl.markAsRead phát chat:unreadUpdate về chính người đọc và chat:seen cho đối phương', async () => {
+    const origConvFindOne = Conversation.findOne;
+    const origConvUpdateOne = Conversation.updateOne;
+    const origMsgUpdateMany = Message.updateMany;
+
+    const emitted = [];
+    const fakeIo = {
+      to: (room) => ({
+        emit: (event, payload) => emitted.push({ room, event, payload }),
+      }),
+    };
+
+    Conversation.findOne = () => ({
+      select: () => ({
+        lean: async () => ({ _id: '507f1f77bcf86cd7994390bb', participants: ['reader1', 'sender2'] }),
+      }),
+    });
+    Message.updateMany = async () => ({ modifiedCount: 1 });
+    Conversation.updateOne = async () => ({ modifiedCount: 1 });
+
+    try {
+      const res = createMockRes();
+      await chatCtrl.markAsRead(
+        {
+          user: { id: 'reader1' },
+          params: { conversationId: '507f1f77bcf86cd7994390bb' },
+          app: { get: (k) => (k === 'io' ? fakeIo : null) },
+        },
+        res
+      );
+      assert.equal(res.statusCode, 200);
+      assert.ok(emitted.some((e) => e.room === 'user:reader1' && e.event === 'chat:unreadUpdate' && e.payload.unreadCount === 0));
+      assert.ok(emitted.some((e) => e.room === 'user:sender2' && e.event === 'chat:seen' && e.payload.seenBy === 'reader1'));
+    } finally {
+      Conversation.findOne = origConvFindOne;
+      Conversation.updateOne = origConvUpdateOne;
+      Message.updateMany = origMsgUpdateMany;
+    }
   });
 });

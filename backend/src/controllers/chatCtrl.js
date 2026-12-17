@@ -4,6 +4,8 @@
 const Conversation = require('../models/conversation');
 const Message = require('../models/message');
 const User = require('../models/user');
+const Role = require('../models/role');
+const { getRoleName } = require('../middlewares/auth');
 const { isObjectId, toInt, toDate, cleanFile } = require('../utils/validate');
 const { createServerError } = require('../utils/logger');
 
@@ -255,8 +257,9 @@ exports.markAsRead = async (req, res) => {
       { timestamps: false }
     );
 
-    const io = req.app.get('io');
+    const io = req.app?.get?.('io');
     if (io) {
+      io.to(`user:${userId}`).emit('chat:unreadUpdate', { conversationId, unreadCount: 0 });
       conversation.participants
         .map(String)
         .filter(p => p !== userId)
@@ -276,9 +279,21 @@ exports.markAsRead = async (req, res) => {
 // ==========================================
 exports.getChatUsers = async (req, res) => {
   try {
-    const users = await User.find({ _id: { $ne: req.user.id }, isActive: true })
+    const callerRole = req.user?.roleName || (req.user?.role ? await getRoleName(req.user.role) : null);
+    const filter = { _id: { $ne: req.user.id }, isActive: true };
+    let selectFields = 'name email role';
+
+    // Guest chỉ nhìn thấy danh sách Admin hỗ trợ (ẩn email cá nhân của nhân sự/tài xế)
+    if (callerRole === 'Guest') {
+      const adminRole = await Role.findOne({ name: 'Admin' }).select('_id').lean();
+      if (!adminRole) return res.json({ status: 'success', data: [] });
+      filter.role = adminRole._id;
+      selectFields = 'name role';
+    }
+
+    const users = await User.find(filter)
       .populate('role', 'name')
-      .select('name email role')
+      .select(selectFields)
       .sort({ name: 1 })
       .lean();
 

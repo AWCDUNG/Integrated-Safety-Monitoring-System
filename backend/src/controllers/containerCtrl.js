@@ -3,6 +3,9 @@
 const Container = require('../models/container');
 const User = require('../models/user');
 const Role = require('../models/role');
+const Maintenance = require('../models/maintenance');
+const Trip = require('../models/trip');
+const Alert = require('../models/alert');
 const { redisDel } = require('../config/redis');
 const { isObjectId, isString } = require('../utils/validate');
 const { createServerError } = require('../utils/logger');
@@ -19,7 +22,7 @@ const invalidateContainersCache = (deviceId) => {
   return redisDel(keys);
 };
 
-// 1. Tất cả container (Admin/Manager)
+// 1. Tất cả container (Admin/Guest)
 exports.getAllContainers = async (req, res) => {
   try {
     const containers = await Container.find()
@@ -202,6 +205,7 @@ exports.updateContainer = async (req, res) => {
 
     const body = req.body || {};
     const oldDeviceId = container.deviceId;
+    const oldCode = container.code;
 
     if (body.code !== undefined) {
       const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
@@ -227,6 +231,12 @@ exports.updateContainer = async (req, res) => {
     }
     if (body.status !== undefined) {
       if (!VALID_STATUSES.includes(body.status)) return fail(res, 400, 'Trạng thái container không hợp lệ!');
+      if (body.status !== 'maintenance' && container.status === 'maintenance') {
+        const hasOpenMaint = await Maintenance.exists({ container: container._id, status: 'in_progress' });
+        if (hasOpenMaint) {
+          return fail(res, 409, 'Container đang có phiếu bảo trì thực hiện, hãy hoàn tất/hủy phiếu bảo trì trước!');
+        }
+      }
       container.status = body.status;
     }
 
@@ -237,8 +247,19 @@ exports.updateContainer = async (req, res) => {
       throw err;
     }
 
+    if (oldCode !== container.code || oldDeviceId !== container.deviceId) {
+      await Promise.allSettled([
+        Trip.updateMany({ container: container._id }, { $set: { containerCode: container.code, deviceId: container.deviceId } }),
+        Maintenance.updateMany({ container: container._id }, { $set: { containerCode: container.code, deviceId: container.deviceId } }),
+        Alert.updateMany({ container: container._id }, { $set: { containerCode: container.code, deviceId: container.deviceId } }),
+      ]);
+    }
+
     await container.populate('assignedDriver', 'name email');
     await invalidateContainersCache(oldDeviceId);
+    if (container.deviceId !== oldDeviceId) {
+      await invalidateContainersCache(container.deviceId);
+    }
 
     // Nếu đổi deviceId và đang có tài xế → chuyển room Socket
     const io = req.app.get('io');

@@ -364,7 +364,7 @@ const UsersPage = () => {
               <label className="mb-1 block text-xs font-semibold text-slate-600">Email *</label>
               <input required type="email" value={createForm.email}
                 onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
-                placeholder="quanly@container.local" className={inputCls} />
+                placeholder="admin@container.local" className={inputCls} />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Mật khẩu (8–72 ký tự) *</label>

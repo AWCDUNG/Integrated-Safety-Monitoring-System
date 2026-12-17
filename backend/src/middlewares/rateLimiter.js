@@ -14,6 +14,16 @@ end
 return { hits, pttl }
 `;
 
+const SAFE_DECR_SCRIPT = `
+local val = redis.call('GET', KEYS[1])
+if not val then return 0 end
+if tonumber(val) <= 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+return redis.call('DECR', KEYS[1])
+`;
+
 class HybridStore {
   constructor(prefix, windowMs) {
     this.prefix = prefix;
@@ -68,7 +78,9 @@ class HybridStore {
 
     const client = this._client();
     if (!client) return;
-    try { await client.decr(this.prefix + key); } catch { /* bỏ qua */ }
+    try {
+      await client.eval(SAFE_DECR_SCRIPT, { keys: [this.prefix + key], arguments: [] });
+    } catch { /* bỏ qua */ }
   }
 
   async resetKey(key) {

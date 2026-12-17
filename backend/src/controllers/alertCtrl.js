@@ -117,6 +117,10 @@ exports.updateAlertStatus = async (req, res) => {
     const alert = await Alert.findById(id);
     if (!alert) return fail(res, 404, 'Cảnh báo không tồn tại!');
 
+    if (alert.status === 'resolved' && nextStatus === 'acknowledged') {
+      return fail(res, 400, 'Cảnh báo đã được xử lý xong, không thể chuyển ngược về trạng thái tiếp nhận!');
+    }
+
     const scopedDevice = await getDriverDeviceScope(req);
     if (scopedDevice && alert.deviceId !== scopedDevice) {
       return fail(res, 403, 'Bạn không có quyền xử lý cảnh báo của thiết bị khác!');
@@ -157,7 +161,7 @@ exports.updateAlertStatus = async (req, res) => {
   }
 };
 
-// 4. Admin / Manager tiếp nhận hàng loạt cảnh báo đang kích hoạt
+// 4. Admin tiếp nhận hàng loạt cảnh báo đang kích hoạt
 exports.acknowledgeAll = async (req, res) => {
   try {
     const { deviceId } = req.body || {};

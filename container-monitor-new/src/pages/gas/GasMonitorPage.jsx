@@ -105,7 +105,7 @@ const GasMonitorPage = () => {
   const { data, selectedDevice } = sensor;
   const { statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
-  const hasData = Boolean(data);
+  const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
 
   const mq2 = hasData ? fromDeviceAlert(data?.mq2_alert) : 'neutral';
   const mq7 = hasData ? fromDeviceAlert(data?.mq7_danger) : 'neutral';
@@ -166,11 +166,12 @@ const GasMonitorPage = () => {
   }, [devKey, hasData, paused, ranks.lpg, ranks.mq2, ranks.co, ranks.mq7, setEvents]);
 
   useEffect(() => {
+    if (!hasData) return;
     const overallKey = `gas:prevOverall:${devKey}`;
     const prevO = getPersistentValue(overallKey, 0);
     if (alarmOn && !paused && overall === 2 && prevO < 2) beep();
     setPersistentValue(overallKey, overall);
-  }, [devKey, overall, alarmOn, paused]);
+  }, [devKey, hasData, overall, alarmOn, paused]);
 
   const prev = history.length >= 2 ? history[history.length - 2] : null;
   const last = history.length ? history[history.length - 1] : null;

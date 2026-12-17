@@ -33,12 +33,14 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+const PUBLIC_AUTH_PATHS = ["/login", "/register"];
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error.response?.status;
     const code = error.response?.data?.code;
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+    if (typeof window !== "undefined" && !PUBLIC_AUTH_PATHS.includes(window.location.pathname)) {
       if (status === 401 || (status === 403 && FORCE_LOGOUT_CODES.includes(code))) {
         forceLogout();
       }

@@ -9,16 +9,20 @@ const log = createModuleLogger('authMiddleware');
 const STATE_TTL = 60;  // giây: khóa user / đổi role có hiệu lực trong tối đa 60s
 const ROLE_TTL = 300;
 
-// Trạng thái user hiện tại: { a: isActive, r: roleId } (cache Redis, fallback MongoDB)
+// Trạng thái user hiện tại: { a: isActive, r: roleId, v: tokenVersion } (cache Redis, fallback MongoDB)
 const getUserState = async (userId) => {
   const key = `user:state:${userId}`;
   const cached = await redisGet(key);
-  if (cached) return cached;
+  if (cached && typeof cached.v === 'number') return cached;
 
-  const u = await User.findById(userId).select('isActive role').lean();
+  const u = await User.findById(userId).select('isActive role tokenVersion').lean();
   if (!u) return null;
 
-  const state = { a: !!u.isActive, r: u.role ? String(u.role) : null };
+  const state = {
+    a: !!u.isActive,
+    r: u.role ? String(u.role) : null,
+    v: Number(u.tokenVersion) || 0,
+  };
   await redisSet(key, state, STATE_TTL);
   return state;
 };
@@ -62,6 +66,9 @@ const verifyToken = async (req, res, next) => {
     }
     if (!state.a) {
       return res.status(403).json({ code: 'ACCOUNT_DISABLED', message: 'Tài khoản đã bị vô hiệu hóa!' });
+    }
+    if (Number(decoded.tv || 0) < Number(state.v || 0)) {
+      return res.status(401).json({ code: 'TOKEN_INVALID', message: 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại!' });
     }
     // Role lấy từ DB (không tin role cũ trong token)
     req.user = { ...decoded, role: state.r };

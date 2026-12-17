@@ -1,6 +1,5 @@
 // src/pages/chat/ChatPage.jsx
 // Trang nhắn tin kiểu Messenger — Chat 1-1 giữa các vai trò
-// Trang nhắn tin kiểu Messenger — Chat 1-1 giữa các vai trò
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSocket } from '@/contexts/SocketContext';
@@ -16,13 +15,43 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const isSafeUrl = (u) =>
   typeof u === 'string' && (/^https:\/\//i.test(u) || /^\/uploads\//.test(u) || /^\/api\/uploads\//.test(u));
 
-const resolveMediaUrl = (u) => {
-  if (!isSafeUrl(u)) return '';
-  if (/^https:\/\//i.test(u)) return u;
-  const base = api.defaults.baseURL || '/api';
-  const origin = base.replace(/\/api\/?$/i, '');
-  return `${origin}${u}`;
+const isInternalUploadUrl = (u) => typeof u === 'string' && (/^\/uploads\//.test(u) || /^\/api\/uploads\//.test(u));
+
+// Chuẩn hóa đường dẫn nội bộ tương đối với axios `baseURL` (/api)
+const toApiUploadPath = (u) => {
+  if (/^\/api\/uploads\//.test(u)) return u.replace(/^\/api/, '');
+  return u;
 };
+
+function useAuthBlobUrl(rawUrl, enabled) {
+  const [blobUrl, setBlobUrl] = useState('');
+  const internal = Boolean(enabled && isInternalUploadUrl(rawUrl));
+
+  useEffect(() => {
+    if (!internal) return;
+    let active = true;
+    let createdUrl = '';
+
+    api
+      .get(toApiUploadPath(rawUrl), { responseType: 'blob' })
+      .then((res) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(res.data);
+        setBlobUrl(createdUrl);
+      })
+      .catch(() => {
+        if (active) setBlobUrl('');
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [rawUrl, internal]);
+
+  if (!enabled || !isSafeUrl(rawUrl)) return '';
+  return internal ? blobUrl : rawUrl;
+}
 
 const formatRelativeTime = (ts) => {
   if (!ts) return '';
@@ -49,14 +78,14 @@ const idOf = (v) => (v?._id || v)?.toString();
 const EMOJI_LIST = ['😀','😂','😍','🥰','😎','🤔','👍','👋','❤️','🔥','✅','⚡','🎉','🚚','📦','⚠️','🆘','💬','📍','🛣️'];
 function EmojiPicker({ onSelect, onClose }) {
   return (
-    <div className="absolute bottom-full mb-2 left-0 z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl">
+    <div className="absolute bottom-full mb-2 left-0 z-50 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-2xl">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-500">Chọn emoji</span>
-        <button onClick={onClose} className="text-slate-400 hover:text-slate-700"><X className="size-4" /></button>
+        <button type="button" onClick={onClose} aria-label="Đóng bảng emoji" className="text-slate-400 hover:text-slate-700"><X className="size-4" /></button>
       </div>
-      <div className="grid grid-cols-10 gap-1">
+      <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
         {EMOJI_LIST.map(e => (
-          <button key={e} onClick={() => onSelect(e)} className="rounded-md p-1.5 text-lg hover:bg-slate-100 transition-colors">{e}</button>
+          <button key={e} type="button" onClick={() => onSelect(e)} className="rounded-md p-1.5 text-lg hover:bg-slate-100 transition-colors">{e}</button>
         ))}
       </div>
     </div>
@@ -210,7 +239,7 @@ function NewChatModal({ users, onSelect, onClose, onlineUsers }) {
           {filtered.length === 0 && (
             <div className="p-5 text-center text-sm text-slate-400">
               {users.length === 0
-                ? 'Chưa có thành viên nào khác trong hệ thống. Hãy thêm Quản lý hoặc Tài xế tại mục Người dùng để bắt đầu trò chuyện.'
+                ? 'Chưa có thành viên nào khác trong hệ thống. Hãy thêm Quản trị viên hoặc Tài xế tại mục Người dùng để bắt đầu trò chuyện.'
                 : 'Không tìm thấy người dùng phù hợp'}
             </div>
           )}
@@ -223,9 +252,53 @@ function NewChatModal({ users, onSelect, onClose, onlineUsers }) {
 // ==========================================
 // MESSAGE BUBBLE
 // ==========================================
+function AuthDownloadButton({ rawUrl, file, isMine }) {
+  const [downloading, setDownloading] = useState(false);
+
+  const handleOpenFile = async () => {
+    if (!isSafeUrl(rawUrl)) return;
+    if (!isInternalUploadUrl(rawUrl)) {
+      window.open(rawUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setDownloading(true);
+    try {
+      const res = await api.get(toApiUploadPath(rawUrl), { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = file?.originalName || 'attachment';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch {
+      toast.error('Không tải được tệp đính kèm');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={downloading}
+      onClick={handleOpenFile}
+      className={`mt-1 flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-xs disabled:opacity-60 ${
+        isMine ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+      }`}
+    >
+      <FileText className="size-4 shrink-0" />
+      <span className="truncate font-medium">{file?.originalName || 'Tệp đính kèm'}</span>
+      {file?.size ? <span className="shrink-0 opacity-75">({formatBytes(file.size)})</span> : null}
+    </button>
+  );
+}
+
 function MessageBubble({ message, isMine, showSeen }) {
   const time = new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  const fileUrl = resolveMediaUrl(message.file?.url);
+  const rawUrl = isSafeUrl(message.file?.url) ? message.file.url : '';
+  const imageSrc = useAuthBlobUrl(rawUrl, message.type === 'image');
 
   return (
     <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} mb-1`}>
@@ -233,24 +306,19 @@ function MessageBubble({ message, isMine, showSeen }) {
         ${isMine ? 'bg-blue-600 text-white rounded-br-md' : 'bg-slate-100 text-slate-800 rounded-bl-md'}`}>
         {message.text && <div className="whitespace-pre-wrap break-words">{message.text}</div>}
 
-        {message.type === 'image' && fileUrl && (
-          <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block">
-            <img src={fileUrl} alt={message.file?.originalName || 'Hình ảnh'} className="max-h-56 rounded-lg object-cover border border-black/10" />
-          </a>
+        {message.type === 'image' && rawUrl && (
+          imageSrc ? (
+            <a href={imageSrc} target="_blank" rel="noopener noreferrer" className="mt-1 block">
+              <img src={imageSrc} alt={message.file?.originalName || 'Hình ảnh'} className="max-h-56 rounded-lg object-cover border border-black/10" />
+            </a>
+          ) : (
+            <div className="mt-1 flex h-24 w-40 items-center justify-center rounded-lg border border-black/10 bg-black/5 text-xs opacity-75">
+              Đang tải ảnh...
+            </div>
+          )
         )}
-        {message.type === 'file' && fileUrl && (
-          <a
-            href={fileUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`mt-1 flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
-              isMine ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <FileText className="size-4 shrink-0" />
-            <span className="truncate font-medium">{message.file?.originalName || 'Tệp đính kèm'}</span>
-            {message.file?.size ? <span className="shrink-0 opacity-75">({formatBytes(message.file.size)})</span> : null}
-          </a>
+        {message.type === 'file' && rawUrl && (
+          <AuthDownloadButton rawUrl={rawUrl} file={message.file} isMine={isMine} />
         )}
 
         <div className={`mt-0.5 flex items-center gap-1 text-[10px] ${isMine ? 'justify-end text-white/70' : 'text-slate-400'}`}>
@@ -509,7 +577,7 @@ function ChatWindow({ conversation, currentUserId, socket, onlineUsers = [], onB
             <MessageCircle className="size-7" />
           </div>
           <p className="text-base font-bold text-slate-800">Chọn một cuộc trò chuyện</p>
-          <p className="mt-1 text-xs text-slate-500">Liên lạc tức thì với Quản lý đội xe và Tài xế theo thời gian thực</p>
+          <p className="mt-1 text-xs text-slate-500">Liên lạc tức thì với Quản trị viên và Tài xế theo thời gian thực</p>
           {onNewChat && (
             <button
               type="button"
@@ -688,9 +756,11 @@ const ChatPage = () => {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     api.get('/chat/users')
-      .then(res => setChatUsers(res.data.data || []))
-      .catch(err => setPageError(getErrorMessage(err, 'Không tải được danh sách người dùng')));
+      .then(res => { if (!cancelled) setChatUsers(res.data.data || []); })
+      .catch(err => { if (!cancelled) setPageError(getErrorMessage(err, 'Không tải được danh sách người dùng')); });
+    return () => { cancelled = true; };
   }, []);
 
   // Socket: server tự join room user:<id> khi kết nối, ở đây chỉ lắng nghe sự kiện
@@ -784,6 +854,11 @@ const ChatPage = () => {
     }
   }, [loadConversations, socket]);
 
+  const socketRef = useRef(socket);
+  useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
+
   // Nếu điều hướng từ nút "Nhắn tin tài xế" kèm ?targetUserId=..., tự mở hội thoại
   useEffect(() => {
     if (!myId || typeof window === 'undefined') return;
@@ -792,29 +867,29 @@ const ChatPage = () => {
     const targetUserId = rawTarget ? rawTarget.replace(/^"|"$/g, '') : '';
     if (!targetUserId || targetUserId === myId) return;
 
-    window.history.replaceState({}, '', window.location.pathname);
     let cancelled = false;
 
     api.post('/chat/conversations', { targetUserId })
       .then(async (res) => {
         if (cancelled) return;
+        window.history.replaceState({}, '', window.location.pathname);
         const conv = res.data.data;
         const list = await loadConversations();
         if (cancelled) return;
         setActiveConv(list.find(c => c._id === conv._id) || conv);
         setMobileShowChat(true);
-        socket?.emit('chat:getOnlineUsers');
+        socketRef.current?.emit('chat:getOnlineUsers');
       })
       .catch((err) => {
         if (!cancelled) setPageError(getErrorMessage(err, 'Không tạo được cuộc trò chuyện'));
       });
 
     return () => { cancelled = true; };
-  }, [myId, loadConversations, socket]);
+  }, [myId, loadConversations]);
 
   if (loading) {
     return (
-      <div className="grid h-[calc(100vh-8rem)] place-items-center">
+      <div className="grid h-[calc(100dvh-8rem)] place-items-center">
         <div className="text-center">
           <div className="mx-auto mb-3 size-8 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />
           <p className="text-sm text-slate-500">Đang tải...</p>
@@ -824,7 +899,7 @@ const ChatPage = () => {
   }
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" style={{ height: 'calc(100vh - 10rem)' }}>
+    <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" style={{ height: 'calc(100dvh - 10rem)' }}>
       {pageError && (
         <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700">
           <span>{pageError}</span>

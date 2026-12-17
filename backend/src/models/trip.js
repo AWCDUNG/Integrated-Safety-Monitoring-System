@@ -70,6 +70,7 @@ const tripSchema = new mongoose.Schema(
 tripSchema.index({ status: 1, departureTime: -1 });
 tripSchema.index({ container: 1, status: 1, departureTime: 1 });
 tripSchema.index({ driver: 1, status: 1, departureTime: 1 });
+tripSchema.index({ deviceId: 1, departureTime: 1 });
 
 module.exports = mongoose.model('Trip', tripSchema);
 module.exports.VALID_HAZARD_CLASSES = VALID_HAZARD_CLASSES;

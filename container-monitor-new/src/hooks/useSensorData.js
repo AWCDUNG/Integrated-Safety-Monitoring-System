@@ -1,5 +1,5 @@
 // hooks/useSensorData.js
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import api, { getErrorMessage } from "@/services/api";
 import { useSocket } from "@/contexts/SocketContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,6 +19,7 @@ const syncCacheOwner = (userId) => {
 
 export function invalidateContainersCache() {
   cachedContainers = null;
+  cachedLatestData = {};
 }
 
 export default function useSensorData() {
@@ -43,7 +44,14 @@ export default function useSensorData() {
     syncCacheOwner(userId);
   }, [userId]);
 
-  // Đổi thiết bị: hiện cache của xe đó, không có thì xóa (tránh hiện dữ liệu xe cũ)
+  const handleSelectDevice = useCallback((nextId) => {
+    selectedDeviceRef.current = nextId;
+    setSelectedDevice(nextId);
+    setData(nextId ? cachedLatestData[nextId] || null : null);
+    setError("");
+  }, []);
+
+  // Đồng bộ ref khi device thay đổi từ luồng khởi tạo
   useEffect(() => {
     selectedDeviceRef.current = selectedDevice;
     if (!selectedDevice) return;
@@ -72,9 +80,10 @@ export default function useSensorData() {
 
         const firstId = list[0]?.deviceId;
         if (!selectedDeviceRef.current && firstId && firstId !== "undefined") {
-          setSelectedDevice(firstId);
+          handleSelectDevice(firstId);
+        } else if (list.length === 0 || !firstId || firstId === "undefined") {
+          setLoading(false);
         }
-        if (list.length === 0) setLoading(false);
       } catch (err) {
         if (cancelled) return;
         if (!canViewFleet && err.response?.status === 404) {
@@ -96,7 +105,7 @@ export default function useSensorData() {
     return () => {
       cancelled = true;
     };
-  }, [role, canViewFleet]);
+  }, [role, canViewFleet, handleSelectDevice]);
 
   // Lấy dữ liệu mới nhất khi chọn thiết bị (không báo lỗi đỏ khi thiết bị chưa gửi gói tin đầu tiên)
   useEffect(() => {
@@ -139,7 +148,7 @@ export default function useSensorData() {
     };
   }, [selectedDevice]);
 
-  // Real-time: Admin/Manager nhận mọi xe, Driver chỉ nhận xe của mình (server chia room)
+  // Real-time: Admin/Guest nhận mọi xe, Driver chỉ nhận xe của mình (server chia room)
   useEffect(() => {
     if (!socket) return;
 
@@ -157,5 +166,10 @@ export default function useSensorData() {
     return () => socket.off("newDeviceData", handleNewData);
   }, [socket]);
 
-  return { data, containers, selectedDevice, setSelectedDevice, loading, error };
+  const matchedData =
+    data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice)
+      ? data
+      : null;
+
+  return { data: matchedData, containers, selectedDevice, setSelectedDevice: handleSelectDevice, loading, error };
 }

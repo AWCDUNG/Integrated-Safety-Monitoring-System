@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api, { getErrorMessage } from '../../services/api';
 import PageHeader from '../../components/ui/PageHeader';
+import { toLocalDateInput } from '../../lib/date';
 import {
   FileBarChart, Download, Printer, ShieldCheck, AlertTriangle,
   Truck, Wrench, Clock, RotateCw, Activity,
@@ -20,7 +21,7 @@ const ALERT_TYPE_LABELS = {
   speed: 'Vượt tốc độ',
 };
 
-const toDateInput = (d) => new Date(d).toISOString().slice(0, 10);
+const toDateInput = (d) => toLocalDateInput(d);
 const getPresetDates = (days) => {
   const now = Date.now();
   return {

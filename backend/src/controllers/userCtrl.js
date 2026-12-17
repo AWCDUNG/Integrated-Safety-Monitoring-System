@@ -22,21 +22,38 @@ function cleanDriverProfile(raw = {}, existing = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const str = (k, max) =>
     src[k] !== undefined ? String(src[k] || '').trim().slice(0, max) : (existing[k] || '');
-  const dt = (k) => {
-    if (src[k] === undefined) return existing[k] || null;
-    if (src[k] === null || src[k] === '') return null;
-    return toDate(src[k]);
+  const dt = (k, label) => {
+    if (src[k] === undefined) return { value: existing[k] || null };
+    if (src[k] === null || src[k] === '') return { value: null };
+    const parsed = toDate(src[k]);
+    if (!parsed) return { error: `${label} không hợp lệ!` };
+    return { value: parsed };
   };
+
+  const lic = dt('licenseExpiry', 'Ngày hết hạn bằng lái');
+  if (lic.error) return { error: lic.error };
+  const haz = dt('hazmatCertExpiry', 'Ngày hết hạn chứng chỉ nguy hiểm');
+  if (haz.error) return { error: haz.error };
+
   return {
-    phone: str('phone', 20),
-    licenseNumber: str('licenseNumber', 40),
-    licenseClass: str('licenseClass', 20),
-    licenseExpiry: dt('licenseExpiry'),
-    hazmatCertNumber: str('hazmatCertNumber', 40),
-    hazmatCertExpiry: dt('hazmatCertExpiry'),
-    emergencyContact: str('emergencyContact', 100),
-    notes: str('notes', 300),
+    value: {
+      phone: str('phone', 20),
+      licenseNumber: str('licenseNumber', 40),
+      licenseClass: str('licenseClass', 20),
+      licenseExpiry: lic.value,
+      hazmatCertNumber: str('hazmatCertNumber', 40),
+      hazmatCertExpiry: haz.value,
+      emergencyContact: str('emergencyContact', 100),
+      notes: str('notes', 300),
+    },
   };
+}
+
+function parseBoolInput(v) {
+  if (typeof v === 'boolean') return v;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return null;
 }
 
 function disconnectUserSockets(io, userId) {
@@ -97,7 +114,7 @@ exports.getAllUsers = async (req, res) => {
 };
 
 // ==========================================
-// 2. ADMIN TẠO TÀI KHOẢN MỚI (Admin/Manager/Driver)
+// 2. ADMIN TẠO TÀI KHOẢN MỚI (Admin/Driver/Guest)
 // ==========================================
 exports.createUser = async (req, res) => {
   try {
@@ -110,6 +127,16 @@ exports.createUser = async (req, res) => {
     if (!isEmail(email)) return fail(res, 400, 'Email không hợp lệ!');
     if (!isString(password, { min: 8, max: 72 })) return fail(res, 400, 'Mật khẩu phải từ 8 đến 72 ký tự!');
     if (!VALID_ROLES.includes(roleName)) return fail(res, 400, 'Vai trò không hợp lệ!');
+
+    const activeFlag = parseBoolInput(isActive);
+    if (activeFlag === null) return fail(res, 400, 'Trạng thái kích hoạt không hợp lệ!');
+
+    let profileData;
+    if (roleName === 'Driver') {
+      const cleaned = cleanDriverProfile(driverProfile);
+      if (cleaned.error) return fail(res, 400, cleaned.error);
+      profileData = cleaned.value;
+    }
 
     if (await User.exists({ email })) return fail(res, 409, 'Email này đã được sử dụng!');
 
@@ -125,8 +152,8 @@ exports.createUser = async (req, res) => {
         email,
         password: hashedPassword,
         role: roleDoc._id,
-        isActive: Boolean(isActive),
-        driverProfile: roleName === 'Driver' ? cleanDriverProfile(driverProfile) : undefined,
+        isActive: activeFlag,
+        driverProfile: profileData,
       });
     } catch (err) {
       if (err.code === 11000) return fail(res, 409, 'Email này đã được sử dụng!');
@@ -185,31 +212,37 @@ exports.updateUser = async (req, res) => {
     }
 
     if (body.isActive !== undefined) {
-      if (isSelf && body.isActive === false) {
+      const nextActive = parseBoolInput(body.isActive);
+      if (nextActive === null) return fail(res, 400, 'Trạng thái kích hoạt không hợp lệ!');
+      if (isSelf && nextActive === false) {
         return fail(res, 400, 'Không thể tự khóa tài khoản đang đăng nhập!');
       }
-      user.isActive = Boolean(body.isActive);
+      user.isActive = nextActive;
     }
 
     if (body.driverProfile !== undefined) {
-      user.driverProfile = cleanDriverProfile(body.driverProfile, user.driverProfile?.toObject?.() || {});
+      const cleaned = cleanDriverProfile(body.driverProfile, user.driverProfile?.toObject?.() || {});
+      if (cleaned.error) return fail(res, 400, cleaned.error);
+      user.driverProfile = cleaned.value;
     }
 
     await user.save();
     await invalidateUserState(id);
 
-    const io = req.app.get('io');
+    const io = req.app?.get?.('io');
 
     // Nếu bị đổi từ Driver sang role khác hoặc bị khóa → gỡ khỏi xe hiện tại (nếu đang gán)
-    if (oldRoleName === 'Driver' && nextRoleName !== 'Driver') {
+    if (oldRoleName === 'Driver' && (nextRoleName !== 'Driver' || !user.isActive)) {
       const c = await Container.findOneAndUpdate(
         { assignedDriver: id },
         { $set: { assignedDriver: null } }
       ).lean();
       if (io && c?.deviceId) io.in(`user:${id}`).socketsLeave(`device:${c.deviceId}`);
+      if (c?.deviceId) await redisDel(['containers:active_ids', 'containers:all_ids', `latest:${c.deviceId}`]).catch(() => {});
     }
 
-    if (!user.isActive) {
+    // Bị khóa hoặc đổi role → ngắt socket để phiên kế tiếp vào đúng room quyền mới
+    if (!user.isActive || oldRoleName !== nextRoleName) {
       disconnectUserSockets(io, id);
     }
 
@@ -237,9 +270,21 @@ exports.resetUserPassword = async (req, res) => {
     if (!isObjectId(id)) return fail(res, 400, 'ID người dùng không hợp lệ!');
     if (!isString(password, { min: 8, max: 72 })) return fail(res, 400, 'Mật khẩu mới phải từ 8 đến 72 ký tự!');
 
+    const existing = await User.findById(id).select('name email').lean();
+    if (!existing) return fail(res, 404, 'Người dùng không tồn tại!');
+    if (existing.email === DEMO_GUEST_EMAIL) {
+      return fail(res, 403, 'Tài khoản Khách dùng thử công cộng không sử dụng mật khẩu riêng!');
+    }
+
     const hashedPassword = await bcrypt.hash(password, BCRYPT_COST);
-    const user = await User.findByIdAndUpdate(id, { $set: { password: hashedPassword } }).select('name email').lean();
+    const user = await User.findByIdAndUpdate(
+      id,
+      { $set: { password: hashedPassword }, $inc: { tokenVersion: 1 } }
+    ).select('name email').lean();
     if (!user) return fail(res, 404, 'Người dùng không tồn tại!');
+
+    await invalidateUserState(id);
+    disconnectUserSockets(req.app?.get?.('io'), id);
 
     res.json({ status: 'success', message: `Đã đặt lại mật khẩu cho "${user.name}"` });
   } catch (error) {

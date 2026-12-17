@@ -99,7 +99,7 @@ const SecurityPage = () => {
   const { statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
 
-  const hasData = Boolean(data);
+  const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
   const flameDet = Boolean(data?.flameDetected);
   const leak = Boolean(data?.lightLeakDetected);
   const fireHigh = flameDet || data?.fireRisk === 'CAO';
@@ -129,10 +129,12 @@ const SecurityPage = () => {
     lastLeak: null,
   });
 
+  const hasActiveTimers = Boolean(counts.lastFlame || counts.lastLeak);
   useEffect(() => {
+    if (!hasActiveTimers) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasActiveTimers]);
 
   const fireRiskVal = data?.fireRisk ?? '—';
 
@@ -165,11 +167,12 @@ const SecurityPage = () => {
   }, [devKey, flameDet, leak, fireRiskVal, hasData, paused, setCounts, setEvents]);
 
   useEffect(() => {
+    if (!hasData) return;
     const overallKey = `sec:prevOverall:${devKey}`;
     const prevO = getPersistentValue(overallKey, 0);
     if (alarmOn && !paused && overall === 2 && prevO < 2) beep();
     setPersistentValue(overallKey, overall);
-  }, [devKey, overall, alarmOn, paused]);
+  }, [devKey, hasData, overall, alarmOn, paused]);
 
   const prev = history.length >= 2 ? history[history.length - 2] : null;
   const last = history.length ? history[history.length - 1] : null;

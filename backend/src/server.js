@@ -8,8 +8,9 @@ const compression = require('compression');
 const mongoose = require('mongoose');
 
 const connectDB = require('./config/db');
-const { connectRedis, getClient, isReady, attachSocketRedisAdapter } = require('./config/redis');
+const { connectRedis, getClient, isReady, onRedisReady, attachSocketRedisAdapter } = require('./config/redis');
 const { apiLimiter } = require('./middlewares/rateLimiter');
+const { verifyToken } = require('./middlewares/auth');
 const { verifyMetricsAccess } = require('./middlewares/metricsAuth');
 const { setupSocket, getOnlineUserIds, cleanupInstancePresence } = require('./services/socketHandlers');
 const { createModuleLogger, httpLoggerMiddleware } = require('./utils/logger');
@@ -26,7 +27,7 @@ const maintenanceRoutes = require('./routes/maintenance');
 const scheduleRoutes = require('./routes/schedule');
 const reportRoutes = require('./routes/report');
 const uploadRoutes = require('./routes/upload');
-const { serveFile } = require('./controllers/uploadCtrl');
+const { serveFile, cleanupExpiredUploads } = require('./controllers/uploadCtrl');
 
 const log = createModuleLogger('server');
 const app = express();
@@ -56,7 +57,7 @@ const isCorsOriginAllowed = (origin, callback) => {
   return callback(null, false);
 };
 
-app.use(helmet());
+app.use(helmet({ hsts: false }));
 app.use(cors({ origin: isCorsOriginAllowed, credentials: true }));
 
 // ==========================================
@@ -85,7 +86,11 @@ setStatusProviders({
 // 3. Middleware cơ bản + Structured Logging & HTTP Metrics
 // ==========================================
 app.use(compression());
-app.use(express.json({ limit: '1mb' }));
+const globalJsonParser = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (req.originalUrl && req.originalUrl.startsWith('/api/uploads')) return next();
+  return globalJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(httpLoggerMiddleware({ onFinish: recordHttpRequest }));
 
@@ -127,7 +132,7 @@ app.use('/api/maintenance', apiLimiter, maintenanceRoutes);
 app.use('/api/schedules', apiLimiter, scheduleRoutes);
 app.use('/api/reports', apiLimiter, reportRoutes);
 app.use('/api/uploads', apiLimiter, uploadRoutes);
-app.get('/uploads/:filename', apiLimiter, serveFile);
+app.get('/uploads/:filename', apiLimiter, verifyToken, serveFile);
 app.use('/api/device-data', deviceDataRoutes);
 
 app.get('/', (req, res) => {
@@ -171,12 +176,22 @@ const start = async () => {
     process.exit(1);
   }
 
+  onRedisReady(() => {
+    attachSocketRedisAdapter(io)
+      .then((sub) => { if (sub) redisAdapterSub = sub; })
+      .catch(() => {});
+  });
+
   try {
     await connectRedis();
     redisAdapterSub = await attachSocketRedisAdapter(io);
   } catch (err) {
     log.warn({ err: err.message }, 'redis_startup_fallback');
   }
+
+  cleanupExpiredUploads().catch(() => {});
+  const uploadCleanupTimer = setInterval(() => cleanupExpiredUploads().catch(() => {}), 24 * 60 * 60 * 1000);
+  uploadCleanupTimer.unref();
 
   server.listen(PORT, '0.0.0.0', () => {
     log.info(

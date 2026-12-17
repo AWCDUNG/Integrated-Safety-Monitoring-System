@@ -1,6 +1,6 @@
 // src/components/map/RoutePlannerMapLayer.jsx
 // Lớp vẽ các tuyến đường trên Leaflet: Xanh lam chuẩn Google Maps cho Đường ngắn nhất & Xanh ngọc cho Tuyến an toàn
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Marker, Polyline, Popup, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import {
@@ -42,21 +42,28 @@ export default function RoutePlannerMapLayer({
     },
   });
 
+  const latestViewportRef = useRef({ routes: [], origin: null, destination: null });
+  useEffect(() => {
+    latestViewportRef.current = { routes, origin, destination };
+  }, [routes, origin, destination]);
+
   useEffect(() => {
     if (!fitSeq) return;
-    const allPts = routes.flatMap((r) => r.coords || []);
-    if (origin?.lat && origin?.lng) allPts.push([origin.lat, origin.lng]);
-    if (destination?.lat && destination?.lng) allPts.push([destination.lat, destination.lng]);
+    const { routes: curRoutes, origin: curOrigin, destination: curDest } = latestViewportRef.current;
+    const allPts = curRoutes.flatMap((r) => r.coords || []);
+    if (curOrigin?.lat && curOrigin?.lng) allPts.push([curOrigin.lat, curOrigin.lng]);
+    if (curDest?.lat && curDest?.lng) allPts.push([curDest.lat, curDest.lng]);
     if (allPts.length >= 2) {
       const bounds = L.latLngBounds(allPts);
+      const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
       map.fitBounds(bounds, {
-        paddingTopLeft: [50, 50],
-        paddingBottomRight: [380, 50],
+        paddingTopLeft: [32, 32],
+        paddingBottomRight: isDesktop ? [380, 50] : [32, 50],
         maxZoom: 15,
         duration: 0.9,
       });
     }
-  }, [fitSeq, routes, origin, destination, map]);
+  }, [fitSeq, map]);
 
   const unselectedRoutes = routes.filter((r) => r.id !== selectedRoute?.id);
 

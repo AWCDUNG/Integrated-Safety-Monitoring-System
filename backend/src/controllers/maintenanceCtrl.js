@@ -17,7 +17,8 @@ const invalidateContainerCache = (deviceId) => {
 };
 
 // Đồng bộ trạng thái container ↔ 'maintenance' dựa trên phiếu đang in_progress
-async function syncContainerStatus(containerId) {
+// Không ghi đè ngược container 'inactive' về 'active'
+async function syncContainerStatus(containerId, restoreToStatus = 'active') {
   if (!containerId) return;
   const container = await Container.findById(containerId);
   if (!container) return;
@@ -27,10 +28,10 @@ async function syncContainerStatus(containerId) {
   );
 
   let nextStatus = container.status;
-  if (hasActiveTicket && container.status !== 'maintenance') {
+  if (hasActiveTicket && container.status === 'active') {
     nextStatus = 'maintenance';
   } else if (!hasActiveTicket && container.status === 'maintenance') {
-    nextStatus = 'active';
+    nextStatus = restoreToStatus === 'inactive' ? 'inactive' : 'active';
   }
 
   if (nextStatus !== container.status) {
@@ -272,12 +273,15 @@ exports.updateMaintenance = async (req, res) => {
 
     if (body.status !== undefined) {
       if (!VALID_STATUSES.includes(body.status)) return fail(res, 400, 'Trạng thái không hợp lệ!');
+      if (['completed', 'cancelled'].includes(prevStatus) && body.status !== prevStatus) {
+        return fail(res, 400, `Phiếu bảo trì đã ${prevStatus === 'completed' ? 'hoàn thành' : 'hủy'}, không thể đổi trạng thái!`);
+      }
       doc.status = body.status;
       if (body.status === 'in_progress' && !doc.startedAt) {
         doc.startedAt = new Date();
       } else if (body.status === 'completed') {
         if (!doc.startedAt) doc.startedAt = new Date();
-        doc.completedDate = new Date();
+        if (!doc.completedDate) doc.completedDate = new Date();
       }
     }
 

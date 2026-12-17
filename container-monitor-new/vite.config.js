@@ -24,7 +24,15 @@ export default defineConfig({
           if (id.includes('leaflet')) return 'vendor-map';
           if (id.includes('socket.io') || id.includes('engine.io') || id.includes('axios')) return 'vendor-net';
           if (id.includes('lucide-react') || id.includes('react-hot-toast')) return 'vendor-ui';
-          if (id.includes('@tanstack') || id.includes('/react/') || id.includes('/react-dom/') || id.includes('\\react\\') || id.includes('\\react-dom\\')) {
+          if (
+            id.includes('@tanstack') ||
+            id.includes('/react/') ||
+            id.includes('/react-dom/') ||
+            id.includes('/scheduler/') ||
+            id.includes('\\react\\') ||
+            id.includes('\\react-dom\\') ||
+            id.includes('\\scheduler\\')
+          ) {
             return 'vendor-react';
           }
         },

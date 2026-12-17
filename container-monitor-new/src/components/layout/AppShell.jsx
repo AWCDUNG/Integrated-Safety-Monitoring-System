@@ -181,7 +181,6 @@ export default function AppShell() {
                     {activeAlerts > 99 ? "99+" : activeAlerts}
                   </span>
                 )}
-                {item.upcoming && <span className="ml-auto rounded-sm bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-400 font-semibold">SẮP CÓ</span>}
               </>
             )}
           </Link>
@@ -258,7 +257,7 @@ export default function AppShell() {
             </Button>
           </div>
         </header>
-        <main className="flex-1 mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8"><ErrorBoundary name={current}><Outlet /></ErrorBoundary></main>
+        <main className="flex-1 mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8"><ErrorBoundary key={location.pathname} name={current}><Outlet /></ErrorBoundary></main>
       </div>
     </div>
   );

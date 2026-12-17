@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import { AlertPill, RealtimeIndicator } from './SensorWidgets';
+import { useThresholds, fromDeviceAlert, worse } from '../../../lib/thresholds';
 
 const ACCENT_BY_LEVEL = {
   danger: {
@@ -72,6 +73,7 @@ export default function CommandCenter({
   isStaff,
   onNavigate,
 }) {
+  const { statusOf } = useThresholds();
   const level = overall?.level || 'unknown';
   const cfg = ACCENT_BY_LEVEL[level] || ACCENT_BY_LEVEL.unknown;
   const HeaderIcon = cfg.Icon;
@@ -80,27 +82,15 @@ export default function CommandCenter({
 
   const lpgStatus = !hasData
     ? 'neutral'
-    : data?.mq2_alert === 'NGUY_HIEM' || (typeof data?.lpgGas === 'number' && data.lpgGas >= 1000)
-    ? 'danger'
-    : data?.mq2_alert === 'CANH_BAO' || (typeof data?.lpgGas === 'number' && data.lpgGas >= 300)
-    ? 'warning'
-    : 'ok';
+    : worse(fromDeviceAlert(data?.mq2_alert), statusOf('lpgGas', data?.mq2_ppm ?? data?.lpgGas));
 
   const coStatus = !hasData
     ? 'neutral'
-    : data?.mq7_danger === 'NGUY_HIEM' || (typeof data?.coGas === 'number' && data.coGas >= 100)
-    ? 'danger'
-    : data?.mq7_danger === 'CANH_BAO' || (typeof data?.coGas === 'number' && data.coGas >= 35)
-    ? 'warning'
-    : 'ok';
+    : worse(fromDeviceAlert(data?.mq7_danger), statusOf('coGas', data?.mq7_ppm ?? data?.coGas));
 
   const tiltStatus = !hasData
     ? 'neutral'
-    : typeof data?.tiltAngle === 'number' && data.tiltAngle > 30
-    ? 'danger'
-    : typeof data?.tiltAngle === 'number' && data.tiltAngle > 15
-    ? 'warning'
-    : 'ok';
+    : statusOf('tiltAngle', data?.tiltAngle);
 
   const motionBadgeValue = !hasData
     ? 'Chờ mẫu'

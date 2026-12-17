@@ -36,7 +36,13 @@ export const AuthProvider = ({ children }) => {
       try {
         const res = await api.get("/auth/me", { timeout: 8000 });
         const me = res.data.data;
-        const next = { id: me.id, name: me.name, email: me.email, role: me.role };
+        const next = {
+          id: me.id,
+          name: me.name,
+          email: me.email,
+          role: me.role,
+          isDemoGuest: Boolean(me.isDemoGuest),
+        };
         window.localStorage.setItem("user", JSON.stringify(next));
         if (!cancelled) setUser(next);
       } catch (err) {

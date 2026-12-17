@@ -15,6 +15,13 @@ const MAX_RANGE_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TZ = 'Asia/Ho_Chi_Minh';
 
+const msDay = DAY_MS;
+
+function toVnDayStart(dateObj) {
+  const vnDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(dateObj);
+  return new Date(`${vnDateStr}T00:00:00.000+07:00`);
+}
+
 function parseRange(query = {}) {
   const now = new Date();
   let toDateObj = query.to ? toDate(query.to) : now;
@@ -26,7 +33,7 @@ function parseRange(query = {}) {
 
   let fromDateObj = query.from
     ? toDate(query.from)
-    : new Date(toDateObj.getTime() - 13 * DAY_MS);
+    : toVnDayStart(new Date(toDateObj.getTime() - 13 * msDay));
   if (!fromDateObj) return { error: 'Tham số ngày bắt đầu (from) không hợp lệ!' };
   if (typeof query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.from.trim())) {
     fromDateObj = new Date(`${query.from.trim()}T00:00:00.000+07:00`);
