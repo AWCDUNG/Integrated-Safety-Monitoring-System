@@ -2,6 +2,7 @@
 // Bản đồ điều hành toàn khung hình — tích hợp Định tuyến lộ trình an toàn (A → B) chấm điểm rủi ro hàng nguy hiểm
 import React, { useState, useCallback, useEffect, useMemo, memo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, ZoomControl } from 'react-leaflet';
+import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   X,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import { MapController, FitAllMarkers, EnhancedPopup } from './MapComponents';
 import { createTruckIcon, userLocationIcon } from './mapIcons';
-import { getVehicleAlertInfo } from '../../../lib/thresholds';
+import { getVehicleAlertInfo, useThresholds } from '../../../lib/thresholds';
 import useSafeRoutePlanner from '../../../hooks/useSafeRoutePlanner';
 import RoutePlannerPanel from '../../../components/map/RoutePlannerPanel';
 import RoutePlannerMapLayer from '../../../components/map/RoutePlannerMapLayer';
@@ -104,6 +105,7 @@ export default function DashboardMap({
   const [fitAllTrigger, setFitAllTrigger] = useState(0);
   const [activeTile, setActiveTile] = useState('google');
   const [showTileMenu, setShowTileMenu] = useState(false);
+  const { values: thresholdValues } = useThresholds();
 
   // Tọa độ xe đang chọn & danh sách điểm sự cố của các xe khác để chấm điểm lộ trình an toàn
   const selectedId = selectedContainer?._id;
@@ -128,13 +130,13 @@ export default function DashboardMap({
     for (const { container: c, data: d } of allDevicesData) {
       if (!c || !d?.latitude || !d?.longitude) continue;
       if (selectedId && c._id === selectedId) continue;
-      const { level } = getVehicleAlertInfo(d);
+      const { level } = getVehicleAlertInfo(d, thresholdValues);
       if (level === 'danger' || level === 'warning') {
         pts.push({ lat: d.latitude, lng: d.longitude, label: c.code, level });
       }
     }
     return pts;
-  }, [allDevicesData, selectedId]);
+  }, [allDevicesData, selectedId, thresholdValues]);
 
   const planner = useSafeRoutePlanner({
     vehicleCoord: selectedVehicleCoord,
@@ -560,7 +562,14 @@ export default function DashboardMap({
                   position={[d.latitude, d.longitude]}
                   icon={icon}
                   eventHandlers={{
-                    click: () => setSelectedContainer(c),
+                    click: (e) => {
+                      if (planner.pickMode) {
+                        L.DomEvent.stopPropagation(e);
+                        planner.handleMapPick(d.latitude, d.longitude);
+                        return;
+                      }
+                      setSelectedContainer(c);
+                    },
                   }}
                 >
                   <Popup className="premium-popup">

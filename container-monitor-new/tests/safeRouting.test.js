@@ -5,6 +5,8 @@ import {
   scoreAndEnrichRoute,
   isCleanParallelCorridor,
   computeSafeRoutes,
+  fetchRawOsrmRoutes,
+  enrichOsrmRoutes,
   searchPlacesVN,
 } from '../src/lib/safeRouting.js';
 
@@ -162,5 +164,48 @@ describe('safeRouting.js — Động cơ định tuyến an toàn hàng nguy hi�
     expect(matches.length).toBeGreaterThanOrEqual(1);
     expect(matches[0].isPreset).toBe(true);
     expect(matches[0].name).toContain('Cát Lái');
+  });
+
+  it('enrichOsrmRoutes chấm lại điểm theo hazardPoints trên RAM không cần gọi lại OSRM', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        routes: [
+          makeRawRoute({
+            distance: 10000,
+            duration: 900,
+            steps: [{ ref: 'QL.1A', name: 'QL1A', distance: 10000, maneuver: { type: 'depart' } }],
+          }),
+        ],
+      }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const origin = { lat: 10.7599, lng: 106.7905 };
+    const dest = { lat: 10.8926, lng: 106.7421 };
+    const raw = await fetchRawOsrmRoutes(origin, dest);
+    const callsAfterFetch = fetchMock.mock.calls.length;
+    expect(callsAfterFetch).toBeGreaterThanOrEqual(1);
+
+    const calm = enrichOsrmRoutes(raw, origin, dest, []);
+    const withHazard = enrichOsrmRoutes(raw, origin, dest, [{ lat: 10.79, lng: 106.78, level: 'danger', label: 'EEE01' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFetch);
+    expect(withHazard[0].safetyScore).toBeLessThan(calm[0].safetyScore);
+  });
+
+  it('searchPlacesVN lọc bỏ các địa điểm lỗi tọa độ (NaN/không hợp lệ)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [
+          { place_id: 1, name: 'Bad', display_name: 'Bad', lat: 'invalid', lon: '106.7' },
+          { place_id: 2, name: 'Good', display_name: 'Good, TP.HCM', lat: '10.77', lon: '106.70' },
+        ],
+      }))
+    );
+    const matches = await searchPlacesVN('Địa điểm test');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].name).toBe('Good');
   });
 });

@@ -234,7 +234,7 @@ jobs:
             echo "|---|---|---|"
             echo "| **1. Quét lộ lọt khóa bí mật** | ✅ PASS | Không phát hiện \`.env\`, \`secrets.h\`, \`*.pem\` trong Git |"
             echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 lỗ hổng + 32/32 bài test (\`node:test\`) |"
-            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 15/15 Vitest + Vite 8 |"
+            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 17/17 Vitest + Vite 8 |"
             echo "| **4. Kiểm tra Mobile App** | ✅ PASS | Cấu hình Expo & cây mã nguồn hợp lệ |"
             echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` (host \`:${HTTP_PORT}/:${HTTPS_PORT}\`) + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
             echo ""

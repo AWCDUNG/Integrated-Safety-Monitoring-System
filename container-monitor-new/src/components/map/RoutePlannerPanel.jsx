@@ -36,15 +36,18 @@ function PlaceInput({
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
   const wrapRef = useRef(null);
+  const focusedRef = useRef(false);
 
   const extAddr = value?.address || '';
   useEffect(() => {
+    if (focusedRef.current) return;
     queueMicrotask(() => setText(extAddr));
   }, [extAddr]);
 
   useEffect(() => {
     const onDocClick = (e) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        focusedRef.current = false;
         setFocused(false);
       }
     };
@@ -66,13 +69,40 @@ function PlaceInput({
       searchPlacesVN(q, ctrl.signal)
         .then((list) => setSuggestions(list))
         .finally(() => setSearching(false));
-    }, 300);
+    }, 350);
 
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
   }, [text, focused, extAddr]);
+
+  const applyItem = (item) => {
+    if (!item) return;
+    onSelectPlace({ address: item.address || item.name, lat: item.lat, lng: item.lng });
+    setText(item.address || item.name);
+    focusedRef.current = false;
+    setFocused(false);
+  };
+
+  const handleKeyDown = async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (suggestions.length > 0) {
+      applyItem(suggestions[0]);
+      return;
+    }
+    const q = text.trim();
+    if (q.length < 2) return;
+    setSearching(true);
+    try {
+      const list = await searchPlacesVN(q);
+      if (list.length > 0) applyItem(list[0]);
+      else setSuggestions([]);
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const showDropdown = focused && (suggestions.length > 0 || text.trim().length < 2);
 
@@ -91,8 +121,16 @@ function PlaceInput({
 
         <input
           value={text}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => setText(e.target.value)}
+          onFocus={() => {
+            focusedRef.current = true;
+            setFocused(true);
+          }}
+          onChange={(e) => {
+            const next = e.target.value;
+            setText(next);
+            if (!next.trim() && value) onSelectPlace(null);
+          }}
+          onKeyDown={handleKeyDown}
           placeholder={placeholder}
           className="min-w-0 flex-1 bg-transparent text-xs font-medium text-slate-800 outline-none placeholder:text-slate-400"
         />
@@ -137,11 +175,7 @@ function PlaceInput({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  onSelectPlace({ address: item.address || item.name, lat: item.lat, lng: item.lng });
-                  setText(item.address || item.name);
-                  setFocused(false);
-                }}
+                onClick={() => applyItem(item)}
                 className="w-full flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-blue-50 transition-colors cursor-pointer"
               >
                 <MapPin className="size-3.5 text-blue-600 shrink-0 mt-0.5" />
@@ -160,11 +194,7 @@ function PlaceInput({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => {
-                    onSelectPlace({ address: p.address, lat: p.lat, lng: p.lng });
-                    setText(p.address);
-                    setFocused(false);
-                  }}
+                  onClick={() => applyItem({ address: p.address, lat: p.lat, lng: p.lng })}
                   className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <span className="text-xs font-medium text-slate-700 truncate">{p.label}</span>
@@ -200,6 +230,7 @@ export default function RoutePlannerPanel({
     setSelectedRouteId,
     calculating,
     setFitSeq,
+    recalculate,
     useVehicleAsOrigin,
     useMyLocationAsOrigin,
     swapEndpoints,
@@ -371,14 +402,20 @@ export default function RoutePlannerPanel({
             </div>
 
             {/* Danh sách lộ trình */}
-            {calculating ? (
+            {calculating && routes.length === 0 ? (
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 flex items-center gap-3 text-xs font-medium text-blue-700">
                 <LoaderCircle className="size-4 shrink-0 animate-spin text-blue-600" />
                 <span>Đang tính đường ngắn nhất & chấm điểm mức độ an toàn...</span>
               </div>
             ) : routes.length > 0 ? (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between px-0.5">
+                {calculating && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 flex items-center gap-2 text-[11px] font-medium text-blue-700">
+                    <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue-600" />
+                    <span>Đang cập nhật tuyến mới...</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     {routes.length} lộ trình khả dụng
                   </span>
@@ -389,6 +426,24 @@ export default function RoutePlannerPanel({
                       className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
                     >
                       Khớp khung
+                    </button>
+                    {recalculate && (
+                      <button
+                        type="button"
+                        onClick={recalculate}
+                        title="Tính lại đường từ điểm A đến B"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-blue-600 cursor-pointer"
+                      >
+                        <RotateCcw className="size-3" />
+                        <span>Tính lại</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsOpen(false)}
+                      className="sm:hidden rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                    >
+                      Xem bản đồ
                     </button>
                     {googleMapsUrl && (
                       <a

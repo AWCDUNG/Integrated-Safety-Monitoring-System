@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
+import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import api, { getErrorMessage } from '../../services/api';
 import toast from 'react-hot-toast';
@@ -659,7 +660,14 @@ const GPSTrackingPage = () => {
                   position={[d.latitude, d.longitude]}
                   icon={icon}
                   eventHandlers={{
-                    click: () => setSelectedDevice(container.deviceId),
+                    click: (e) => {
+                      if (planner.pickMode) {
+                        L.DomEvent.stopPropagation(e);
+                        planner.handleMapPick(d.latitude, d.longitude);
+                        return;
+                      }
+                      setSelectedDevice(container.deviceId);
+                    },
                   }}
                 >
                   <Popup className="premium-popup">

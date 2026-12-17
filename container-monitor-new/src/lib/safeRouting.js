@@ -59,16 +59,18 @@ export async function searchPlacesVN(query, signal) {
     const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
     if (!res.ok) return presetMatches;
     const items = await res.json();
-    const apiMatches = (Array.isArray(items) ? items : []).map((item) => {
-      const parts = String(item.display_name || '').split(',').map((s) => s.trim());
-      return {
-        id: `osm-${item.place_id}`,
-        name: item.name || parts[0] || q,
-        address: parts.slice(0, 4).join(', '),
-        lat: Number(item.lat),
-        lng: Number(item.lon),
-      };
-    });
+    const apiMatches = (Array.isArray(items) ? items : [])
+      .map((item) => {
+        const parts = String(item.display_name || '').split(',').map((s) => s.trim());
+        return {
+          id: `osm-${item.place_id}`,
+          name: item.name || parts[0] || q,
+          address: parts.slice(0, 4).join(', '),
+          lat: Number(item.lat),
+          lng: Number(item.lon),
+        };
+      })
+      .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lng));
     return [...presetMatches, ...apiMatches].slice(0, 6);
   } catch {
     return presetMatches;
@@ -301,19 +303,19 @@ export function scoreAndEnrichRoute(rawRoute, idx, hazardPoints = [], isStandard
   };
 }
 
-async function queryOsrmDirect(origin, destination) {
+async function queryOsrmDirect(origin, destination, signal) {
   const coordStr = `${origin.lng},${origin.lat};${destination.lng},${destination.lat}`;
   const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?alternatives=3&steps=true&continue_straight=false&overview=full&geometries=geojson`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error('OSRM HTTP error');
   const json = await res.json();
   return Array.isArray(json.routes) ? json.routes : [];
 }
 
-async function queryOsrmVia(origin, via, destination) {
+async function queryOsrmVia(origin, via, destination, signal) {
   const coordStr = `${origin.lng},${origin.lat};${via.lng.toFixed(5)},${via.lat.toFixed(5)};${destination.lng},${destination.lat}`;
   const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?alternatives=false&steps=true&continue_straight=true&overview=full&geometries=geojson`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) return null;
   const json = await res.json();
   return json.routes?.[0] || null;
@@ -360,19 +362,15 @@ function isDuplicateRoute(a, b) {
 }
 
 /**
- * Tính toán danh sách lộ trình từ Điểm xuất phát (origin) -> Điểm cuối (destination):
- * - Luôn giữ nguyên tuyến chuẩn trực tiếp như Google Maps (Ngắn nhất / Nhanh nhất)
- * - Bổ sung các tuyến thay thế thực sự độc lập (không vòng vèo giả tạo) và gắn nhãn rõ ràng:
- *   `isShortest` (Đường ngắn nhất), `isFastest` (Nhanh nhất), `isSafest` (Ít nguy hiểm nhất)
+ * Lấy dữ liệu tuyến thô từ OSRM (tách khỏi khâu chấm điểm để telemetry real-time không gây gọi lại OSRM)
  */
-export async function computeSafeRoutes(origin, destination, hazardPoints = []) {
+export async function fetchRawOsrmRoutes(origin, destination, signal) {
   if (!origin || !destination) return [];
-
   const crowKm = haversineKm(origin.lat, origin.lng, destination.lat, destination.lng);
   let rawRoutes;
 
   try {
-    rawRoutes = await queryOsrmDirect(origin, destination);
+    rawRoutes = await queryOsrmDirect(origin, destination, signal);
 
     // Chỉ thăm dò hành lang song song trên chặng >= 6 km khi OSRM mới trả về 1 đường,
     // và lọc bỏ 100% các tuyến rẽ ngang quay đầu giả tạo
@@ -386,8 +384,8 @@ export async function computeSafeRoutes(origin, destination, hazardPoints = []) 
       const offLng = Math.max(-0.16, Math.min(0.16, dLat * scale));
 
       const extra = await Promise.allSettled([
-        queryOsrmVia(origin, { lat: midLat + offLat, lng: midLng + offLng }, destination),
-        queryOsrmVia(origin, { lat: midLat - offLat, lng: midLng - offLng }, destination),
+        queryOsrmVia(origin, { lat: midLat + offLat, lng: midLng + offLng }, destination, signal),
+        queryOsrmVia(origin, { lat: midLat - offLat, lng: midLng - offLng }, destination, signal),
       ]);
 
       for (const item of extra) {
@@ -402,11 +400,22 @@ export async function computeSafeRoutes(origin, destination, hazardPoints = []) 
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
     rawRoutes = [];
   }
 
-  if (rawRoutes.length === 0) {
+  return rawRoutes.slice(0, 3);
+}
+
+/**
+ * Chấm điểm & xếp hạng các tuyến OSRM thô với hazardPoints hiện tại (chạy tức thì trên RAM, không cần mạng)
+ */
+export function enrichOsrmRoutes(rawRoutes, origin, destination, hazardPoints = []) {
+  if (!origin || !destination) return [];
+  const crowKm = haversineKm(origin.lat, origin.lng, destination.lat, destination.lng);
+
+  if (!Array.isArray(rawRoutes) || rawRoutes.length === 0) {
     return [
       {
         id: 'route-fallback',
@@ -476,4 +485,16 @@ export async function computeSafeRoutes(origin, destination, hazardPoints = []) 
   }
 
   return enriched;
+}
+
+/**
+ * Tính toán danh sách lộ trình từ Điểm xuất phát (origin) -> Điểm cuối (destination):
+ * - Luôn giữ nguyên tuyến chuẩn trực tiếp như Google Maps (Ngắn nhất / Nhanh nhất)
+ * - Bổ sung các tuyến thay thế thực sự độc lập (không vòng vèo giả tạo) và gắn nhãn rõ ràng:
+ *   `isShortest` (Đường ngắn nhất), `isFastest` (Nhanh nhất), `isSafest` (Ít nguy hiểm nhất)
+ */
+export async function computeSafeRoutes(origin, destination, hazardPoints = [], options = {}) {
+  if (!origin || !destination) return [];
+  const rawRoutes = await fetchRawOsrmRoutes(origin, destination, options?.signal);
+  return enrichOsrmRoutes(rawRoutes, origin, destination, hazardPoints);
 }

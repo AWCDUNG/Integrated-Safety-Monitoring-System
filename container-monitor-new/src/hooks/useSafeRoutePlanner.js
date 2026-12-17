@@ -2,7 +2,7 @@
 // Hook quản lý Định tuyến lộ trình (A → B) hỗ trợ song song 2 chế độ: "Ít nguy hiểm nhất" & "Đường ngắn nhất (Chuẩn Google Maps)"
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { computeSafeRoutes, reverseGeocodeVN } from '../lib/safeRouting';
+import { fetchRawOsrmRoutes, enrichOsrmRoutes, reverseGeocodeVN } from '../lib/safeRouting';
 
 export default function useSafeRoutePlanner({
   vehicleCoord = null, // { lat, lng, label } | null
@@ -17,9 +17,11 @@ export default function useSafeRoutePlanner({
   const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [calculating, setCalculating] = useState(false);
   const [fitSeq, setFitSeq] = useState(0);
+  const [searchSeq, setSearchSeq] = useState(0);
   const priorityModeRef = useRef(priorityMode);
   const hazardPointsRef = useRef(hazardPoints);
   const prevEndpointsKeyRef = useRef('');
+  const rawOsrmRef = useRef({ key: '', raw: null, origin: null, destination: null });
 
   useEffect(() => {
     priorityModeRef.current = priorityMode;
@@ -53,13 +55,20 @@ export default function useSafeRoutePlanner({
     [hazardPoints]
   );
 
-  // Tính toán các phương án tuyến khi đủ A & B
+  // Chỉ gọi OSRM khi tọa độ (A, B) thực sự đổi hoặc người dùng chủ động bấm Tính lại; KHÔNG tải lại theo gói tin cảm biến
   useEffect(() => {
-    if (typeof oLat !== 'number' || typeof oLng !== 'number' || typeof dLat !== 'number' || typeof dLng !== 'number') {
+    if (
+      !Number.isFinite(oLat) ||
+      !Number.isFinite(oLng) ||
+      !Number.isFinite(dLat) ||
+      !Number.isFinite(dLng)
+    ) {
       prevEndpointsKeyRef.current = '';
+      rawOsrmRef.current = { key: '', raw: null, origin: null, destination: null };
       queueMicrotask(() => {
         setRawRoutes([]);
         setSelectedRouteId(null);
+        setCalculating(false);
       });
       return;
     }
@@ -68,14 +77,29 @@ export default function useSafeRoutePlanner({
     const shouldRefit = prevEndpointsKeyRef.current !== endpointsKey;
     prevEndpointsKeyRef.current = endpointsKey;
 
+    const oPt = { lat: oLat, lng: oLng };
+    const dPt = { lat: dLat, lng: dLng };
+
+    if (rawOsrmRef.current.key === endpointsKey && Array.isArray(rawOsrmRef.current.raw)) {
+      const list = enrichOsrmRoutes(rawOsrmRef.current.raw, oPt, dPt, hazardPointsRef.current);
+      queueMicrotask(() => {
+        setRawRoutes(list);
+        if (shouldRefit) setFitSeq((s) => s + 1);
+      });
+      return;
+    }
+
+    const ctrl = new AbortController();
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) setCalculating(true);
     });
 
-    computeSafeRoutes({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng }, hazardPointsRef.current)
-      .then((list) => {
+    fetchRawOsrmRoutes(oPt, dPt, ctrl.signal)
+      .then((rawList) => {
         if (cancelled) return;
+        rawOsrmRef.current = { key: endpointsKey, raw: rawList, origin: oPt, destination: dPt };
+        const list = enrichOsrmRoutes(rawList, oPt, dPt, hazardPointsRef.current);
         setRawRoutes(list);
         const preferred =
           priorityModeRef.current === 'shortest'
@@ -84,14 +108,24 @@ export default function useSafeRoutePlanner({
         setSelectedRouteId((prev) => (list.some((r) => r.id === prev) ? prev : preferred?.id || null));
         if (shouldRefit) setFitSeq((s) => s + 1);
       })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) setCalculating(false);
       });
 
     return () => {
       cancelled = true;
+      ctrl.abort();
     };
-  }, [oLat, oLng, dLat, dLng, hazardKey]);
+  }, [oLat, oLng, dLat, dLng, searchSeq]);
+
+  // Khi dữ liệu cảnh báo đội xe thay đổi qua Socket.IO, chấm lại điểm trên RAM tức thì (0 gọi lại mạng, 0 chớp loading)
+  useEffect(() => {
+    const cached = rawOsrmRef.current;
+    if (!cached.key || !Array.isArray(cached.raw) || !cached.origin || !cached.destination) return;
+    const list = enrichOsrmRoutes(cached.raw, cached.origin, cached.destination, hazardPointsRef.current);
+    queueMicrotask(() => setRawRoutes(list));
+  }, [hazardKey]);
 
   // Sắp xếp danh sách hiển thị theo chế độ ưu tiên hiện tại
   const routes = useMemo(() => {
@@ -210,11 +244,19 @@ export default function useSafeRoutePlanner({
   }, [origin, destination]);
 
   const clearPlanner = useCallback(() => {
+    rawOsrmRef.current = { key: '', raw: null, origin: null, destination: null };
+    prevEndpointsKeyRef.current = '';
     setOrigin(null);
     setDestination(null);
     setRawRoutes([]);
     setSelectedRouteId(null);
     setPickMode(null);
+  }, []);
+
+  const recalculate = useCallback(() => {
+    rawOsrmRef.current = { key: '', raw: null, origin: null, destination: null };
+    prevEndpointsKeyRef.current = '';
+    setSearchSeq((s) => s + 1);
   }, []);
 
   return {
@@ -235,6 +277,7 @@ export default function useSafeRoutePlanner({
     calculating,
     fitSeq,
     setFitSeq,
+    recalculate,
     handleMapPick,
     handleDragOrigin,
     handleDragDestination,
