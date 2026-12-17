@@ -19,6 +19,31 @@ const BCRYPT_COST = 12;
 const OTP_TTL = 300;      // 5 phút
 const MAX_OTP_TRIES = 5;
 
+const generateOtpCode = () => String(crypto.randomInt(0, 100000000)).padStart(8, '0');
+const normalizeOtpInput = (raw) =>
+  typeof raw === 'string' ? raw.replace(/[\s-]+/g, '').trim().toUpperCase() : '';
+
+async function saveOtpRecord({ purpose, email, otpCode, redisPrefix }) {
+  const otpKey = `${redisPrefix}_otp:${email}`;
+  const triesKey = `${redisPrefix}_try:${email}`;
+
+  // Lưu đồng thời vào cả Redis (nếu có) và MongoDB để đảm bảo không bao giờ mất OTP
+  if (isReady()) {
+    try {
+      await redisSet(otpKey, otpCode, OTP_TTL);
+      await redisDel(triesKey);
+    } catch (err) {
+      log.warn({ err: err.message, email, purpose }, 'redis_save_otp_failed');
+    }
+  }
+  try {
+    await OTP.deleteMany({ email, purpose });
+    await OTP.create({ email, otp: otpCode, purpose });
+  } catch (err) {
+    log.warn({ err: err.message, email, purpose }, 'mongo_save_otp_failed');
+  }
+}
+
 const OTP_TRY_SCRIPT = `
 local c = redis.call('INCR', KEYS[1])
 if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then
@@ -112,24 +137,8 @@ exports.requestOTP = async (req, res) => {
       return fail(res, 400, 'Email này đã được sử dụng!');
     }
 
-    const otpCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-    const otpKey = `otp:${email}`;
-
-    // Lưu đồng thời vào cả Redis (nếu có) và MongoDB để đảm bảo không bao giờ mất OTP
-    if (isReady()) {
-      try {
-        await redisSet(otpKey, otpCode, OTP_TTL);
-        await redisDel(`otp_try:${email}`);
-      } catch (err) {
-        log.warn({ err: err.message, email }, 'redis_save_otp_failed');
-      }
-    }
-    try {
-      await OTP.deleteMany({ email, purpose: 'register' });
-      await OTP.create({ email, otp: otpCode, purpose: 'register' });
-    } catch (err) {
-      log.warn({ err: err.message, email }, 'mongo_save_otp_failed');
-    }
+    const otpCode = generateOtpCode();
+    await saveOtpRecord({ purpose: 'register', email, otpCode, redisPrefix: 'reg' });
 
     const isSent = await sendEmailOTP(email, otpCode, 'register');
     if (!isSent) {
@@ -179,8 +188,8 @@ exports.register = async (req, res) => {
     }
 
     // ----- Xác thực OTP (giới hạn số lần thử cả Redis lẫn MongoDB fallback) -----
-    const inputOtp = otp.trim().toUpperCase();
-    const otpCheck = await verifyAndConsumeOtp({ purpose: 'register', email, inputOtp, redisPrefix: 'otp' });
+    const inputOtp = normalizeOtpInput(otp);
+    const otpCheck = await verifyAndConsumeOtp({ purpose: 'register', email, inputOtp, redisPrefix: 'reg' });
     if (!otpCheck.ok) {
       return fail(res, otpCheck.status, otpCheck.message);
     }
@@ -374,23 +383,8 @@ exports.requestResetOTP = async (req, res) => {
       return fail(res, 403, 'Tài khoản đã bị vô hiệu hóa. Liên hệ quản trị viên!');
     }
 
-    const otpCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-    const otpKey = `fp_otp:${email}`;
-
-    if (isReady()) {
-      try {
-        await redisSet(otpKey, otpCode, OTP_TTL);
-        await redisDel(`fp_try:${email}`);
-      } catch (err) {
-        log.warn({ err: err.message, email }, 'redis_save_reset_otp_failed');
-      }
-    }
-    try {
-      await OTP.deleteMany({ email, purpose: 'reset' });
-      await OTP.create({ email, otp: otpCode, purpose: 'reset' });
-    } catch (err) {
-      log.warn({ err: err.message, email }, 'mongo_save_reset_otp_failed');
-    }
+    const otpCode = generateOtpCode();
+    await saveOtpRecord({ purpose: 'reset', email, otpCode, redisPrefix: 'fp' });
 
     const isSent = await sendEmailOTP(email, otpCode, 'reset');
     if (!isSent) {
@@ -415,7 +409,7 @@ exports.resetPassword = async (req, res) => {
   try {
     const { email: rawEmail, otp, newPassword } = req.body || {};
     const email = typeof rawEmail === 'string' ? normEmail(rawEmail) : '';
-    const inputOtp = typeof otp === 'string' ? otp.trim().toUpperCase() : '';
+    const inputOtp = normalizeOtpInput(otp);
 
     if (!isEmail(email) || !isString(inputOtp, { max: 16 }) || !isString(newPassword, { min: 8, max: 72 })) {
       return fail(res, 400, 'Thông tin không hợp lệ (mật khẩu mới từ 8–72 ký tự)!');

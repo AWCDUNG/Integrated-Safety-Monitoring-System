@@ -345,8 +345,8 @@ const RegisterPage = () => {
               </div>
 
               <div>
-                <label htmlFor="reg-otp" className="mb-2 block text-sm font-medium text-slate-700">Mã OTP (8 ký tự)</label>
-                {/* 8 ô hiển thị + 1 input trong suốt phủ lên (dán mã được) */}
+                <label htmlFor="reg-otp" className="mb-2 block text-sm font-medium text-slate-700">Mã OTP (8 chữ số)</label>
+                {/* 8 ô hiển thị + 1 input trong suốt phủ lên (dán mã có khoảng trắng vẫn tự tách gọn) */}
                 <div className="relative">
                   <div className="grid grid-cols-8 gap-1.5" aria-hidden>
                     {Array.from({ length: 8 }).map((_, i) => (
@@ -363,14 +363,14 @@ const RegisterPage = () => {
                     ))}
                   </div>
                   <input
-                    id="reg-otp" value={otp} maxLength={8} autoFocus required autoComplete="one-time-code"
-                    aria-label="Mã OTP 8 ký tự"
-                    onChange={(e) => setOtp(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())}
+                    id="reg-otp" value={otp} maxLength={16} inputMode="numeric" autoFocus required autoComplete="one-time-code"
+                    aria-label="Mã OTP 8 chữ số"
+                    onChange={(e) => setOtp(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8))}
                     className="absolute inset-0 h-full w-full cursor-text opacity-0"
                   />
                 </div>
                 <p className="mt-2.5 text-center text-xs text-slate-400">
-                  Kiểm tra hộp thư (cả mục Spam) của <strong className="text-slate-600">{cleanEmail}</strong>
+                  Kiểm tra hộp thư (cả mục Spam / Quảng cáo) của <strong className="text-slate-600">{cleanEmail}</strong>
                 </p>
               </div>
 

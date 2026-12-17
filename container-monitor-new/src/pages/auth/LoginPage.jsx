@@ -1,5 +1,5 @@
 // src/pages/auth/LoginPage.jsx
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from '@tanstack/react-router';
 import {
   Activity, Compass, ShieldCheck, Truck, Mail, Lock, Eye, EyeOff,
@@ -136,6 +136,14 @@ const LoginPage = () => {
   const [resetPassword, setResetPassword] = useState('');
   const [resetMsg, setResetMsg] = useState({ type: '', text: '' });
   const [resetBusy, setResetBusy] = useState(false);
+  const [resetShowPw, setResetShowPw] = useState(false);
+  const [resetCountdown, setResetCountdown] = useState(0);
+
+  useEffect(() => {
+    if (resetCountdown <= 0) return undefined;
+    const t = setTimeout(() => setResetCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resetCountdown]);
 
   const { login, loginAsGuest, logout } = useAuth();
   const navigate = useNavigate();
@@ -161,13 +169,15 @@ const LoginPage = () => {
     setResetEmail(email || '');
     setResetOtp('');
     setResetPassword('');
+    setResetShowPw(false);
+    setResetCountdown(0);
     setResetMsg({ type: '', text: '' });
     setResetStep(1);
     setResetOpen(true);
   };
 
   const handleRequestResetOtp = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (resetBusy) return;
     setResetMsg({ type: '', text: '' });
     setResetBusy(true);
@@ -178,6 +188,7 @@ const LoginPage = () => {
       if (res.data?.otp) setResetOtp(res.data.otp);
       setResetMsg({ type: 'ok', text: `${res.data?.message || 'Đã gửi mã OTP!'}${devOtp}` });
       setResetStep(2);
+      setResetCountdown(60);
     } catch (err) {
       setResetMsg({ type: 'err', text: getErrorMessage(err, 'Không gửi được OTP') });
     } finally {
@@ -452,41 +463,66 @@ const LoginPage = () => {
             ) : (
               <form onSubmit={handleConfirmReset} className="space-y-4">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã OTP *</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã OTP (8 chữ số) *</label>
                   <input
                     required
                     maxLength={16}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     value={resetOtp}
-                    onChange={(e) => setResetOtp(e.target.value.toUpperCase())}
+                    onChange={(e) => setResetOtp(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8))}
                     placeholder="Nhập mã OTP từ email"
-                    className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-mono uppercase tracking-widest outline-none focus:border-blue-500"
+                    className="h-11 w-full rounded-xl border border-slate-200 px-3 text-center text-base font-mono font-bold uppercase tracking-[0.25em] outline-none focus:border-blue-500"
                   />
+                  <p className="mt-1.5 text-[11px] text-slate-400">
+                    Kiểm tra hộp thư (cả mục Spam / Quảng cáo) của <strong className="text-slate-600">{resetEmail.trim().toLowerCase()}</strong>
+                  </p>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600">Mật khẩu mới (8–72 ký tự) *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    maxLength={72}
-                    value={resetPassword}
-                    onChange={(e) => setResetPassword(e.target.value)}
-                    placeholder="Tối thiểu 8 ký tự"
-                    className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={resetShowPw ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      maxLength={72}
+                      value={resetPassword}
+                      onChange={(e) => setResetPassword(e.target.value)}
+                      placeholder="Tối thiểu 8 ký tự"
+                      className="h-11 w-full rounded-xl border border-slate-200 pl-3 pr-10 text-sm outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setResetShowPw((v) => !v)}
+                      aria-label={resetShowPw ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {resetShowPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setResetStep(1)}
-                    className="text-xs font-semibold text-slate-500 hover:text-slate-700"
-                  >
-                    ← Gửi lại OTP
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setResetStep(1)}
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                    >
+                      ← Đổi email
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resetBusy || resetCountdown > 0}
+                      onClick={() => handleRequestResetOtp()}
+                      className="text-xs font-semibold text-blue-600 hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {resetCountdown > 0 ? `Gửi lại (${resetCountdown}s)` : 'Gửi lại OTP'}
+                    </button>
+                  </div>
                   <button
                     type="submit"
-                    disabled={resetBusy}
-                    className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    disabled={resetBusy || resetOtp.length !== 8}
+                    className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                   >
                     {resetBusy ? 'Đang lưu...' : 'Đổi mật khẩu'}
                   </button>

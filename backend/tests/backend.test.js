@@ -24,7 +24,8 @@ const authMiddleware = require('../src/middlewares/auth');
 const deviceDataCtrl = require('../src/controllers/deviceDataCtrl');
 const roadHazardCtrl = require('../src/controllers/roadHazardCtrl');
 const uploadCtrl = require('../src/controllers/uploadCtrl');
-const { sendEmailOTP } = require('../src/services/email');
+const { sendEmailOTP, buildOtpEmailContent } = require('../src/services/email');
+const OTP = require('../src/models/otp');
 
 function createMockRes() {
   return {
@@ -331,6 +332,31 @@ describe('8. Tương thích dịch vụ gửi OTP Email với Nodemailer v10 (em
       if (savedPass !== undefined) process.env.EMAIL_PASS = savedPass;
     }
   });
+  it('Tạo mẫu Email OTP đẹp, phân biệt mục đích register/reset, có bản text và chống XSS', () => {
+    const fixedExpiry = new Date('2026-12-18T10:30:00.000Z');
+    const regMail = buildOtpEmailContent({
+      emailTo: 'driver+<tag>@container.local',
+      otpCode: '48291735',
+      purpose: 'register',
+      expiresAt: fixedExpiry,
+    });
+    assert.match(regMail.subject, /đăng ký/i);
+    assert.ok(regMail.text.includes('48291735'));
+    assert.ok(regMail.html.includes('48291735'));
+    assert.ok(regMail.html.includes('XÁC THỰC TÀI KHOẢN MỚI'));
+    assert.ok(!regMail.html.includes('<tag>'));
+    assert.ok(regMail.html.includes('&lt;tag&gt;'));
+
+    const resetMail = buildOtpEmailContent({
+      emailTo: 'driver@container.local',
+      otpCode: '90817263',
+      purpose: 'reset',
+      expiresAt: fixedExpiry,
+    });
+    assert.match(resetMail.subject, /đặt lại mật khẩu/i);
+    assert.ok(resetMail.html.includes('KHÔI PHỤC MẬT KHẨU'));
+    assert.ok(resetMail.html.includes('90817263'));
+  });
 });
 
 describe('9. Kiểm tra toàn bộ Mongoose Schemas không bị trùng lặp Index (models/)', () => {
@@ -559,6 +585,64 @@ describe('12. Kiểm tra mô hình 3 vai trò mới (Admin / Driver / Guest) & 1
       }
     } finally {
       User.exists = origUserExists;
+    }
+  });
+
+  it('requestOTP sinh mã OTP 8 chữ số và register chấp nhận OTP dán có khoảng trắng', async () => {
+    const origExists = User.exists;
+    const origOtpDel = OTP.deleteMany;
+    const origOtpCreate = OTP.create;
+    const origOtpFindOne = OTP.findOne;
+    const origRoleFindOne = Role.findOne;
+    const origUserCreate = User.create;
+    const savedUserEnv = process.env.EMAIL_USER;
+    const savedPassEnv = process.env.EMAIL_PASS;
+    delete process.env.EMAIL_USER;
+    delete process.env.EMAIL_PASS;
+
+    let savedOtpDoc = null;
+    User.exists = async () => null;
+    OTP.deleteMany = async () => ({ deletedCount: 1 });
+    OTP.create = async (doc) => {
+      savedOtpDoc = { ...doc, tries: 0 };
+      return savedOtpDoc;
+    };
+    OTP.findOne = () => ({ select: () => ({ lean: async () => savedOtpDoc }) });
+    Role.findOne = () => ({ select: () => ({ lean: async () => ({ _id: '507f1f77bcf86cd799439056', name: 'Driver' }) }) });
+    User.create = async (doc) => ({ _id: '507f1f77bcf86cd799439099', ...doc });
+
+    try {
+      const otpRes = createMockRes();
+      await authCtrl.requestOTP({ body: { email: 'newdriver@test.com' } }, otpRes);
+      assert.equal(otpRes.statusCode, 200);
+      assert.match(otpRes.body.otp || '', /^\d{8}$/);
+      assert.equal(savedOtpDoc.otp, otpRes.body.otp);
+
+      const spacedOtp = `${otpRes.body.otp.slice(0, 4)} ${otpRes.body.otp.slice(4)}`;
+      const regRes = createMockRes();
+      await authCtrl.register(
+        {
+          body: {
+            name: 'Tài xế Mới',
+            email: 'newdriver@test.com',
+            password: 'StrongPassword1',
+            otp: spacedOtp,
+            roleName: 'Driver',
+          },
+        },
+        regRes
+      );
+      assert.equal(regRes.statusCode, 201);
+      assert.equal(regRes.body.user.role, 'Driver');
+    } finally {
+      User.exists = origExists;
+      OTP.deleteMany = origOtpDel;
+      OTP.create = origOtpCreate;
+      OTP.findOne = origOtpFindOne;
+      Role.findOne = origRoleFindOne;
+      User.create = origUserCreate;
+      if (savedUserEnv !== undefined) process.env.EMAIL_USER = savedUserEnv;
+      if (savedPassEnv !== undefined) process.env.EMAIL_PASS = savedPassEnv;
     }
   });
 });
