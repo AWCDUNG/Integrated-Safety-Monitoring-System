@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim
+FROM node:25-bookworm-slim
 
 LABEL org.opencontainers.image.source="https://github.com/AWCDUNG/Integrated-Safety-Monitoring-System"
 LABEL org.opencontainers.image.description="Integrated Safety Monitoring System — Node.js 24 Backend & Socket.IO"
