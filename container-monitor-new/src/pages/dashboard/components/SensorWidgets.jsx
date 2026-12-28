@@ -5,34 +5,38 @@ import { ArrowUpRight, CheckCircle2, AlertTriangle, ShieldAlert, Radio } from 'l
 
 const STATUS_CFG = {
   danger: {
-    card: 'bg-white border-rose-300 ring-2 ring-rose-500/15 shadow-sm',
+    card: 'bg-white border-rose-300 ring-1 ring-rose-500/20 shadow-xs',
     bar: 'bg-rose-500',
-    iconWrap: 'bg-rose-50 text-rose-600 dark:text-rose-400 border-rose-200',
-    badge: 'bg-rose-50 text-rose-700 dark:text-rose-300 border-rose-200',
+    dot: 'bg-rose-500',
+    iconWrap: 'bg-rose-50 text-rose-600 dark:text-rose-400 border-rose-200/80',
+    badge: 'bg-rose-50 text-rose-700 dark:text-rose-300 border-rose-200/80',
     badgeText: 'Nguy hiểm',
     val: 'text-rose-600 dark:text-rose-400',
   },
   warning: {
-    card: 'bg-white border-amber-300 ring-2 ring-amber-500/10 shadow-sm',
+    card: 'bg-white border-amber-300 ring-1 ring-amber-500/15 shadow-xs',
     bar: 'bg-amber-500',
-    iconWrap: 'bg-amber-50 text-amber-600 dark:text-amber-400 border-amber-200',
-    badge: 'bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200',
+    dot: 'bg-amber-500',
+    iconWrap: 'bg-amber-50 text-amber-600 dark:text-amber-400 border-amber-200/80',
+    badge: 'bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200/80',
     badgeText: 'Cảnh báo',
     val: 'text-amber-600 dark:text-amber-400',
   },
   ok: {
-    card: 'bg-white border-slate-200 hover:border-slate-300 shadow-2xs hover:shadow-sm',
+    card: 'bg-white border-slate-200/90 hover:border-slate-300 hover:-translate-y-[1px] shadow-2xs hover:shadow-sm',
     bar: 'bg-emerald-500',
-    iconWrap: 'bg-blue-50 text-blue-600 dark:text-blue-400 border-blue-200',
-    badge: 'bg-emerald-50 text-emerald-700 dark:text-emerald-300 border-emerald-200',
+    dot: 'bg-emerald-500',
+    iconWrap: 'bg-blue-50 text-blue-600 dark:text-blue-400 border-blue-200/80',
+    badge: 'bg-emerald-50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80',
     badgeText: 'Ổn định',
     val: 'text-slate-900',
   },
   neutral: {
-    card: 'bg-white border-slate-200 hover:border-slate-300 shadow-2xs hover:shadow-sm',
+    card: 'bg-white border-slate-200/90 hover:border-slate-300 hover:-translate-y-[1px] shadow-2xs hover:shadow-sm',
     bar: 'bg-slate-300',
-    iconWrap: 'bg-slate-100 text-slate-600 border-slate-200',
-    badge: 'bg-slate-100 text-slate-600 border-slate-200',
+    dot: 'bg-slate-400',
+    iconWrap: 'bg-slate-100 text-slate-600 border-slate-200/80',
+    badge: 'bg-slate-100 text-slate-600 border-slate-200/80',
     badgeText: 'Chờ mẫu',
     val: 'text-slate-900',
   },
@@ -46,6 +50,8 @@ export const SensorCard = ({
   status = 'ok',
   subtitle,
   progress, // 0..100 optional
+  warnAt = null, // 0..100 optional threshold tick
+  dangerAt = null, // 0..100 optional threshold tick
   onClick,
 }) => {
   const cfg = STATUS_CFG[status] || STATUS_CFG.ok;
@@ -59,7 +65,7 @@ export const SensorCard = ({
     <Wrapper
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`group relative w-full text-left rounded-2xl border p-4 transition-all duration-200 ${cfg.card} ${
+      className={`group relative w-full text-left rounded-2xl border p-4 transition-all duration-150 ${cfg.card} ${
         onClick ? 'cursor-pointer' : ''
       }`}
     >
@@ -69,7 +75,8 @@ export const SensorCard = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cfg.badge}`}>
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cfg.badge}`}>
+            <span className={`size-1.5 rounded-full ${cfg.dot}`} />
             {cfg.badgeText}
           </span>
           {onClick && (
@@ -89,11 +96,25 @@ export const SensorCard = ({
       </div>
 
       {pct !== null && (
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="relative mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
           <div
             className={`h-full rounded-full transition-all duration-500 ${cfg.bar}`}
             style={{ width: `${pct}%` }}
           />
+          {typeof warnAt === 'number' && warnAt > 0 && warnAt < 100 && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 w-[1.5px] bg-amber-500/70"
+              style={{ left: `${warnAt}%` }}
+            />
+          )}
+          {typeof dangerAt === 'number' && dangerAt > 0 && dangerAt < 100 && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 w-[1.5px] bg-rose-500/75"
+              style={{ left: `${dangerAt}%` }}
+            />
+          )}
         </div>
       )}
 

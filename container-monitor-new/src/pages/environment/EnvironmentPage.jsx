@@ -16,6 +16,7 @@ import {
 import StatCard from '../../components/ui/StatCard';
 import SensorPage from '../../components/ui/SensorPage';
 import Trend from '../../components/ui/Trend';
+import TelemetryGauge from '../../components/ui/TelemetryGauge';
 import {
   SafetyBanner,
   ChartCard,
@@ -50,7 +51,6 @@ const CHART_TABS = [
   { id: 'cmp', label: 'Tương quan Nhiệt độ & Điểm sương', series: ['temp', 'dew'] },
 ];
 
-const fmt = (v, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
 const timeStr = (t) => new Date(t).toLocaleTimeString('vi-VN');
 const pctOf = (v, max) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, (v / max) * 100)) : null);
 const makeCsvName = (dev) => `moi-truong-${dev || 'device'}-${Date.now()}.csv`;
@@ -136,7 +136,7 @@ const evalStorageClimate = (t, h) => {
 const EnvironmentPage = () => {
   const sensor = useSensorData();
   const { data, selectedDevice } = sensor;
-  const { statusOf, hint } = useThresholds();
+  const { values: thresholdValues, statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
   const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
 
@@ -276,60 +276,84 @@ const EnvironmentPage = () => {
           />
         </div>
 
-        {/* 3 Thẻ chẩn đoán chuyên sâu */}
+        {/* 3 Thẻ chẩn đoán chuyên sâu kèm đồng hồ đo trực quan ECharts */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                <Eye className="size-4 text-blue-600 dark:text-blue-400" />
-                <span>Rủi ro đọng sương</span>
+                <Thermometer className="size-4 text-rose-500" />
+                <span>Đồng hồ nhiệt độ thùng</span>
               </div>
-              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${fog.badge}`}>
-                {fog.level}
+              <span className="font-mono text-[11px] text-slate-400">0 – 60°C</span>
+            </div>
+            <TelemetryGauge
+              value={typeof temp === 'number' ? temp : null}
+              min={0}
+              max={60}
+              unit="°C"
+              warnAt={thresholdValues.temperatureIndoor?.warning ?? 35}
+              dangerAt={thresholdValues.temperatureIndoor?.danger ?? 40}
+              status={stTemp}
+              ariaLabel="Đồng hồ đo nhiệt độ trong thùng"
+            />
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+              <span>{climate.label}</span>
+              <span className="font-mono text-slate-400">
+                Ngưỡng {thresholdValues.temperatureIndoor?.warning ?? 35}/{thresholdValues.temperatureIndoor?.danger ?? 40}°C
               </span>
             </div>
-            <div className={`mt-3 text-xl font-bold ${fog.tone}`}>{fog.level}</div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{fog.tip}</p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <Gauge className="size-4 text-teal-600 dark:text-teal-400" />
-                <span>Biên độ cách điểm sương</span>
+                <span>Biên độ chống đọng sương</span>
               </div>
-              <span className="font-mono text-[11px] text-slate-400">T − Td</span>
+              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${fog.badge}`}>
+                {fog.level}
+              </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-1.5">
-              <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{fmt(margin)}</span>
-              <span className="text-xs font-semibold text-slate-400">°C</span>
-            </div>
-            <div className="mt-2.5">
-              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${fog.bar}`}
-                  style={{ width: `${margin != null ? Math.min(100, Math.max(5, (margin / 15) * 100)) : 0}%` }}
-                />
-              </div>
-              <div className="mt-1 flex justify-between text-[10px] font-mono text-slate-400">
-                <span>0°C (Đọng nước)</span>
-                <span>≥ 5°C (An toàn)</span>
-              </div>
-            </div>
+            <TelemetryGauge
+              value={margin}
+              min={0}
+              max={15}
+              unit="°C (T − Td)"
+              warnAt={5}
+              dangerAt={2}
+              inverse
+              status={margin == null ? 'neutral' : margin < 2 ? 'danger' : margin < 5 ? 'warning' : 'ok'}
+              ariaLabel="Đồng hồ đo biên độ cách điểm sương"
+            />
+            <p className="border-t border-slate-100 pt-2.5 text-[11px] leading-relaxed text-slate-500">
+              {fog.tip}
+            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <Sparkles className="size-4 text-indigo-600 dark:text-indigo-400" />
-                <span>Điều kiện bảo quản</span>
+                <span>Độ ẩm & Bảo quản</span>
               </div>
               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${climate.badge}`}>
                 Khoang kín
               </span>
             </div>
-            <div className={`mt-3 text-xl font-bold ${climate.tone}`}>{climate.label}</div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{climate.tip}</p>
+            <TelemetryGauge
+              value={typeof hum === 'number' ? hum : null}
+              min={0}
+              max={100}
+              unit="% RH"
+              warnAt={thresholdValues.humidity?.warning ?? 65}
+              dangerAt={thresholdValues.humidity?.danger ?? 80}
+              status={stHum}
+              ariaLabel="Đồng hồ đo độ ẩm không khí"
+            />
+            <p className="border-t border-slate-100 pt-2.5 text-[11px] leading-relaxed text-slate-500">
+              <Eye className="mr-1 inline size-3 text-slate-400" />
+              {climate.tip}
+            </p>
           </div>
         </div>
 

@@ -29,22 +29,22 @@
 
 /* ☀️ LIGHT THEME (default) */
 :root {
-  --background: #f8fafc;          /* slate-50 */
+  --background: #f3f5f9;          /* refined cool neutral canvas */
   --foreground: #0f172a;          /* slate-900 */
   --border: #e2e8f0;              /* slate-200 */
   --surface: #ffffff;             /* white */
-  --elevated: #f1f5f9;            /* slate-100 */
+  --elevated: #edf1f7;            /* subtle muted surface */
   --ring: #2563eb;                /* blue-600 */
   --primary: #2563eb;             /* blue-600 */
 }
 
 /* 🌙 DARK THEME */
 .dark {
-  --background: #0f172a;          /* slate-900 */
-  --foreground: #e2e8f0;          /* slate-200 */
-  --border: #334155;              /* slate-700 */
-  --surface: #1e293b;             /* slate-800 */
-  --elevated: #334155;            /* slate-700 */
+  --background: #090d16;          /* deep obsidian slate */
+  --foreground: #e5ecf6;          /* crisp soft white */
+  --border: #1e293b;              /* restrained slate divider */
+  --surface: #111827;             /* elevated card surface */
+  --elevated: #1a2436;            /* muted pill/input surface */
   --ring: #3b82f6;                /* blue-500 */
   --primary: #3b82f6;             /* blue-500 */
 }
@@ -148,30 +148,47 @@
 }
 .leaflet-control-zoom { border-radius: 10px !important; overflow: hidden; border: none !important; }
 
-/* Animate-in for map overlays */
+/* Animate-in for map overlays & restrained route transitions */
 @keyframes slideInRight {
   from { opacity: 0; transform: translateX(10px); }
   to { opacity: 1; transform: translateX(0); }
 }
 .animate-in { animation: slideInRight 0.3s ease-out; }
 
+@keyframes pageFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-enter { animation: pageFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .page-enter { animation: none; }
+}
+
 /* ═══════════════════════════════════════════════════════
  * DARK MODE GLOBAL MAPPING (.dark class trên <html>)
- * Bảo toàn màu chữ/nền của Sidebar (aside) và nút bấm primary/danger
+ * Bảng màu Obsidian Slate dịu mắt, tương phản rõ & viền mảnh tinh tế
  * ═══════════════════════════════════════════════════════ */
 .dark body {
-  background-color: #0b1120;
-  color: #e2e8f0;
+  background-color: #090d16;
+  color: #e5ecf6;
+}
+
+.dark .app-canvas {
+  background-color: #090d16 !important;
+  color: #e5ecf6 !important;
 }
 
 .dark main .bg-white,
 .dark header,
 .dark [role="dialog"] .bg-white,
+.dark [role="dialog"].bg-white,
 .dark .bg-white\/95,
 .dark .bg-white\/90,
 .dark .bg-white\/80,
 .dark .bg-white\/60 {
-  background-color: #1e293b !important;
+  background-color: #111827 !important;
 }
 
 .dark main .bg-slate-50,
@@ -180,24 +197,31 @@
 .dark main .bg-slate-50\/60,
 .dark main .bg-slate-50\/50,
 .dark main .bg-gray-50,
+.dark header .bg-slate-50,
+.dark [role="dialog"] .bg-slate-50,
 .dark .bg-slate-50 {
-  background-color: #0f172a !important;
+  background-color: #0d1422 !important;
 }
 
 .dark main .bg-slate-100,
-.dark main .bg-gray-100 {
-  background-color: #334155 !important;
+.dark main .bg-gray-100,
+.dark header .bg-slate-100,
+.dark [role="dialog"] .bg-slate-100 {
+  background-color: #1c2638 !important;
 }
 
 .dark main .text-slate-900,
 .dark main .text-gray-900,
-.dark header .text-slate-900 {
+.dark header .text-slate-900,
+.dark [role="dialog"] .text-slate-900 {
   color: #f8fafc !important;
 }
 
 .dark main .text-slate-800,
 .dark header .text-slate-800,
+.dark [role="dialog"] .text-slate-800,
 .dark main .text-slate-700,
+.dark [role="dialog"] .text-slate-700,
 .dark main .text-gray-800,
 .dark main .text-gray-700 {
   color: #e2e8f0 !important;
@@ -205,33 +229,41 @@
 
 .dark main .text-slate-600,
 .dark main .text-slate-500,
+.dark header .text-slate-600,
+.dark header .text-slate-500,
+.dark [role="dialog"] .text-slate-600,
+.dark [role="dialog"] .text-slate-500,
 .dark main .text-gray-600,
 .dark main .text-gray-500 {
   color: #94a3b8 !important;
 }
 
 .dark main .border-slate-200,
+.dark main .border-slate-200\/80,
 .dark main .border-slate-100,
 .dark main .border-gray-200,
 .dark main .border-gray-100,
-.dark header {
-  border-color: #334155 !important;
+.dark header,
+.dark header .border-slate-200,
+.dark [role="dialog"] .border-slate-200,
+.dark [role="dialog"] .border-slate-100 {
+  border-color: rgba(148, 163, 184, 0.16) !important;
 }
 
 .dark main .bg-emerald-50,
 .dark main .bg-emerald-50\/50 {
-  background-color: rgba(16, 185, 129, 0.14) !important;
+  background-color: rgba(16, 185, 129, 0.12) !important;
 }
 
 .dark main .bg-amber-50,
 .dark main .bg-amber-50\/50 {
-  background-color: rgba(245, 158, 11, 0.14) !important;
+  background-color: rgba(245, 158, 11, 0.12) !important;
 }
 
 .dark main .bg-rose-50,
 .dark main .bg-rose-50\/50,
 .dark main .bg-red-50 {
-  background-color: rgba(239, 68, 68, 0.14) !important;
+  background-color: rgba(239, 68, 68, 0.12) !important;
 }
 
 .dark main .bg-blue-50,
@@ -239,34 +271,38 @@
 .dark main .bg-blue-50\/60,
 .dark main .bg-indigo-50,
 .dark main .bg-purple-50 {
-  background-color: rgba(59, 130, 246, 0.15) !important;
+  background-color: rgba(59, 130, 246, 0.13) !important;
 }
 
 .dark main svg line[stroke="#e5e7eb"],
 .dark main svg line[stroke="#e2e8f0"] {
-  stroke: #334155 !important;
+  stroke: #263244 !important;
 }
 
 .dark main input,
 .dark main select,
-.dark main textarea {
-  background-color: #0f172a;
+.dark main textarea,
+.dark [role="dialog"] input {
+  background-color: #0d1422;
   color: #f1f5f9;
-  border-color: #334155;
+  border-color: rgba(148, 163, 184, 0.2);
 }
 
 .dark main .hover\:bg-slate-50:hover,
+.dark main .hover\:bg-slate-50\/80:hover,
 .dark main .hover\:bg-slate-100:hover,
-.dark main .hover\:bg-gray-50:hover {
-  background-color: #334155 !important;
+.dark main .hover\:bg-gray-50:hover,
+.dark header .hover\:bg-slate-100:hover,
+.dark [role="dialog"] .hover\:bg-slate-100:hover {
+  background-color: #1c2638 !important;
 }
 
 .dark .leaflet-popup-content-wrapper {
-  background-color: #1e293b !important;
+  background-color: #111827 !important;
   color: #e2e8f0 !important;
-  border-color: #334155 !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
 }
-.dark .leaflet-popup-tip { border-top-color: #1e293b !important; }
+.dark .leaflet-popup-tip { border-top-color: #111827 !important; }
 
 /* ═══════════════════════════════════════════════════════
  * PRINT / EXPORT PDF (@media print)

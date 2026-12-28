@@ -53,40 +53,58 @@ function pctOf(val, max) {
   return Math.min(100, Math.max(0, (Math.abs(val) / max) * 100));
 }
 
-function KpiCard({ icon: Icon, tone = 'blue', label, value, unit, subtitle, onClick }) {
+function KpiCard({ icon: Icon, tone = 'blue', label, value, unit, subtitle, footer, onClick }) {
   const tones = {
-    blue: 'bg-blue-50 text-blue-600 dark:text-blue-400 border-blue-200',
-    emerald: 'bg-emerald-50 text-emerald-600 dark:text-emerald-400 border-emerald-200',
-    amber: 'bg-amber-50 text-amber-600 dark:text-amber-400 border-amber-200',
-    rose: 'bg-rose-50 text-rose-600 dark:text-rose-400 border-rose-200',
-    indigo: 'bg-indigo-50 text-indigo-600 dark:text-indigo-400 border-indigo-200',
+    blue: {
+      icon: 'bg-blue-50 text-blue-600 dark:text-blue-400 border-blue-200/80',
+      accent: 'bg-blue-500',
+    },
+    emerald: {
+      icon: 'bg-emerald-50 text-emerald-600 dark:text-emerald-400 border-emerald-200/80',
+      accent: 'bg-emerald-500',
+    },
+    amber: {
+      icon: 'bg-amber-50 text-amber-600 dark:text-amber-400 border-amber-200/80',
+      accent: 'bg-amber-500',
+    },
+    rose: {
+      icon: 'bg-rose-50 text-rose-600 dark:text-rose-400 border-rose-200/80',
+      accent: 'bg-rose-500',
+    },
+    indigo: {
+      icon: 'bg-indigo-50 text-indigo-600 dark:text-indigo-400 border-indigo-200/80',
+      accent: 'bg-indigo-500',
+    },
   };
+  const t = tones[tone] || tones.blue;
   const Wrapper = onClick ? 'button' : 'div';
 
   return (
     <Wrapper
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`group w-full text-left rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition-all duration-150 ${
-        onClick ? 'hover:border-slate-300 hover:shadow-sm cursor-pointer' : ''
+      className={`group relative overflow-hidden w-full text-left rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-all duration-150 ${
+        onClick ? 'hover:-translate-y-[1px] hover:border-slate-300 hover:shadow-sm cursor-pointer' : ''
       }`}
     >
-      <div className="flex items-center gap-3.5">
-        <div className={`grid size-11 shrink-0 place-items-center rounded-xl border ${tones[tone] || tones.blue}`}>
-          {Icon ? <Icon className="size-5" /> : null}
+      <div className={`absolute inset-y-3 left-0 w-[3px] rounded-r-full ${t.accent} opacity-75`} />
+      <div className="pl-1.5 flex items-start gap-3.5">
+        <div className={`grid size-10 shrink-0 place-items-center rounded-xl border ${t.icon}`}>
+          {Icon ? <Icon className="size-4.5" /> : null}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-500 truncate">{label}</span>
+            <span className="text-[11.5px] font-semibold text-slate-500 truncate">{label}</span>
             {onClick && (
               <ArrowUpRight className="size-3.5 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-600" />
             )}
           </div>
           <div className="mt-0.5 flex items-baseline gap-1.5">
-            <span className="font-mono text-xl font-bold tracking-tight text-slate-900 tabular-nums">{value}</span>
+            <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{value}</span>
             {unit && <span className="text-xs font-semibold text-slate-400">{unit}</span>}
           </div>
-          {subtitle && <div className="mt-0.5 truncate text-[11px] font-medium text-slate-500">{subtitle}</div>}
+          {subtitle && <div className="mt-1 truncate text-[11px] font-medium text-slate-500">{subtitle}</div>}
+          {footer && <div className="mt-2.5">{footer}</div>}
         </div>
       </div>
     </Wrapper>
@@ -385,6 +403,16 @@ const DashboardPage = () => {
           value={containers.length}
           unit="xe"
           subtitle={`${fleetStats.activeCount} hoạt động · ${fleetStats.maintenanceCount} bảo trì`}
+          footer={
+            containers.length > 0 && (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-blue-500 transition-all duration-500"
+                  style={{ width: `${Math.round((fleetStats.activeCount / containers.length) * 100)}%` }}
+                />
+              </div>
+            )
+          }
           onClick={adminOnly ? () => navigate({ to: '/containers' }) : undefined}
         />
 
@@ -398,6 +426,30 @@ const DashboardPage = () => {
             fleetStats.alertVehicles > 0
               ? `${fleetStats.dangerCount} nguy hiểm · ${fleetStats.warningCount} cảnh báo`
               : `${fleetStats.okCount} xe trong ngưỡng an toàn`
+          }
+          footer={
+            containers.length > 0 && (
+              <div className="flex h-1 w-full gap-0.5 overflow-hidden rounded-full bg-slate-100">
+                {fleetStats.okCount > 0 && (
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-500"
+                    style={{ width: `${(fleetStats.okCount / containers.length) * 100}%` }}
+                  />
+                )}
+                {fleetStats.warningCount > 0 && (
+                  <div
+                    className="h-full bg-amber-500 transition-all duration-500"
+                    style={{ width: `${(fleetStats.warningCount / containers.length) * 100}%` }}
+                  />
+                )}
+                {fleetStats.dangerCount > 0 && (
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-500"
+                    style={{ width: `${(fleetStats.dangerCount / containers.length) * 100}%` }}
+                  />
+                )}
+              </div>
+            )
           }
           onClick={adminOnly ? () => navigate({ to: '/alerts' }) : undefined}
         />
@@ -430,6 +482,16 @@ const DashboardPage = () => {
               : connected
               ? 'WebSocket trực tuyến · chờ gói tin mới'
               : 'Đang thử kết nối lại máy chủ...'
+          }
+          footer={
+            containers.length > 0 && (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${connected ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                  style={{ width: `${Math.round((fleetStats.reportingCount / containers.length) * 100)}%` }}
+                />
+              </div>
+            )
           }
           onClick={() => navigate({ to: '/settings' })}
         />
@@ -523,6 +585,8 @@ const DashboardPage = () => {
             unit="°C"
             status={statusOf('temperatureIndoor', data?.temperatureIndoor)}
             progress={pctOf(data?.temperatureIndoor, 60)}
+            warnAt={pctOf(thresholdValues.temperatureIndoor?.warning, 60)}
+            dangerAt={pctOf(thresholdValues.temperatureIndoor?.danger, 60)}
             subtitle={hint('temperatureIndoor')}
             onClick={() => navigate({ to: '/environment' })}
           />
@@ -534,6 +598,8 @@ const DashboardPage = () => {
             unit="%"
             status={statusOf('humidity', data?.humidity)}
             progress={pctOf(data?.humidity, 100)}
+            warnAt={pctOf(thresholdValues.humidity?.warning, 100)}
+            dangerAt={pctOf(thresholdValues.humidity?.danger, 100)}
             subtitle={hint('humidity')}
             onClick={() => navigate({ to: '/environment' })}
           />
@@ -545,6 +611,8 @@ const DashboardPage = () => {
             unit="°C"
             status={statusOf('dewPoint', data?.dewPoint)}
             progress={pctOf(data?.dewPoint, 45)}
+            warnAt={pctOf(thresholdValues.dewPoint?.warning, 45)}
+            dangerAt={pctOf(thresholdValues.dewPoint?.danger, 45)}
             subtitle={hint('dewPoint')}
             onClick={() => navigate({ to: '/environment' })}
           />
@@ -556,6 +624,8 @@ const DashboardPage = () => {
             unit="km/h"
             status={statusOf('speed', data?.speed)}
             progress={pctOf(data?.speed, 120)}
+            warnAt={pctOf(thresholdValues.speed?.warning, 120)}
+            dangerAt={pctOf(thresholdValues.speed?.danger, 120)}
             subtitle={hint('speed')}
             onClick={() => navigate({ to: '/gps-tracking' })}
           />
@@ -571,6 +641,8 @@ const DashboardPage = () => {
                 : 'neutral'
             }
             progress={pctOf(data?.lpgGas, 1200)}
+            warnAt={pctOf(thresholdValues.lpgGas?.warning, 1200)}
+            dangerAt={pctOf(thresholdValues.lpgGas?.danger, 1200)}
             subtitle={hint('lpgGas')}
             onClick={() => navigate({ to: '/gas-monitor' })}
           />
@@ -586,6 +658,8 @@ const DashboardPage = () => {
                 : 'neutral'
             }
             progress={pctOf(data?.coGas, 150)}
+            warnAt={pctOf(thresholdValues.coGas?.warning, 150)}
+            dangerAt={pctOf(thresholdValues.coGas?.danger, 150)}
             subtitle={hint('coGas')}
             onClick={() => navigate({ to: '/gas-monitor' })}
           />
@@ -613,6 +687,8 @@ const DashboardPage = () => {
                 : statusOf('lightIntensity', data.lightIntensity)
             }
             progress={!data ? null : data.flameDetected ? 100 : pctOf(data.lightIntensity, 250)}
+            warnAt={pctOf(thresholdValues.lightIntensity?.warning, 250)}
+            dangerAt={pctOf(thresholdValues.lightIntensity?.danger, 250)}
             subtitle={
               data?.flameDetected
                 ? 'Cảnh báo khẩn: phát hiện tia lửa!'
@@ -644,6 +720,8 @@ const DashboardPage = () => {
                 : statusOf('tiltAngle', data.tiltAngle)
             }
             progress={!data ? null : data.shockDetected ? 100 : pctOf(data.tiltAngle, 45)}
+            warnAt={pctOf(thresholdValues.tiltAngle?.warning, 45)}
+            dangerAt={pctOf(thresholdValues.tiltAngle?.danger, 45)}
             subtitle={
               data?.shockDetected
                 ? 'Ghi nhận xung chấn động mạnh!'

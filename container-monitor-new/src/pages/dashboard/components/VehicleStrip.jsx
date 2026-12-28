@@ -75,29 +75,31 @@ export default function VehicleStrip({
             <span>Đội xe ({containers.length})</span>
           </div>
 
-          {[
-            { key: 'all', label: `Tất cả (${counts.all})` },
-            { key: 'alert', label: `Cần chú ý (${counts.alert})`, alert: counts.alert > 0 },
-            { key: 'ok', label: `An toàn (${counts.ok})` },
-          ].map((tab) => {
-            const active = levelFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setLevelFilter(tab.key)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : tab.alert
-                    ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+            {[
+              { key: 'all', label: `Tất cả (${counts.all})` },
+              { key: 'alert', label: `Cần chú ý (${counts.alert})`, alert: counts.alert > 0 },
+              { key: 'ok', label: `An toàn (${counts.ok})` },
+            ].map((tab) => {
+              const active = levelFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setLevelFilter(tab.key)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                    active
+                      ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                      : tab.alert
+                      ? 'text-rose-600 dark:text-rose-400 hover:bg-white/60'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 sm:w-64">

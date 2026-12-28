@@ -240,7 +240,7 @@ jobs:
             echo "|---|---|---|"
             echo "| **1. Quét lộ lọt khóa bí mật** | ✅ PASS | Không phát hiện \`.env\`, \`secrets.h\`, \`*.pem\` trong Git |"
             echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 high + 41/41 bài test (\`node:test\`, Zod v4, OpenAPI 3.1/Scalar) |"
-            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 28/28 Vitest + Vite 8 (TanStack Query/Table, Zustand, ECharts 6) |"
+            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 30/30 Vitest + Vite 8 (TanStack Query/Table, Zustand, ECharts 6) |"
             echo "| **4. Kiểm tra Mobile App** | ✅ PASS | Cấu hình Expo & cây mã nguồn hợp lệ |"
             echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` (host \`:${HTTP_PORT}/:${HTTPS_PORT}\`) + \`/api/openapi.json\` & \`/api/docs\` + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
             echo ""
