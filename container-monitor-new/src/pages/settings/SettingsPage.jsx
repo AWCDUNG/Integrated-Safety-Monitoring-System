@@ -47,7 +47,7 @@ const SettingsPage = () => {
       ])
     );
     saveThresholds(clean);
-    toast.success('Đã lưu ngưỡng cảnh báo & cập nhật đồng hồ đo');
+    toast.success('Đã lưu ngưỡng cảnh báo');
   };
 
   const handleReset = () => {
@@ -65,7 +65,7 @@ const SettingsPage = () => {
       <PageHeader
         icon={<Settings />}
         title="Ngưỡng cảnh báo cảm biến"
-        description="Tùy chỉnh ngưỡng vàng (Cảnh báo) và đỏ (Nguy hiểm) — đồng bộ trực tiếp lên thẻ đo & đồng hồ ECharts"
+        description="Tùy chỉnh ngưỡng vàng (Cảnh báo) và đỏ (Nguy hiểm) — đồng bộ trực tiếp lên toàn bộ thẻ giám sát"
       >
         <button
           type="button"
@@ -87,7 +87,7 @@ const SettingsPage = () => {
         <Info className="mt-0.5 size-4 shrink-0 text-blue-600 dark:text-blue-400" />
         <span>
           Khi số liệu <strong className="text-amber-600 dark:text-amber-400">≥ mức cảnh báo</strong> thẻ chuyển vàng,{' '}
-          <strong className="text-rose-600 dark:text-rose-400">≥ mức nguy hiểm</strong> thẻ chuyển đỏ. Vạch chia trên các đồng hồ đo và thanh cảm biến sẽ tự động cập nhật theo cấu hình này.
+          <strong className="text-rose-600 dark:text-rose-400">≥ mức nguy hiểm</strong> thẻ chuyển đỏ. Vạch chia ngưỡng trên các thẻ cảm biến sẽ tự động cập nhật theo cấu hình này.
         </span>
       </div>
 

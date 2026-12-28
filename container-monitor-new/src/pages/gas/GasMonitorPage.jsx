@@ -14,7 +14,6 @@ import {
 import StatCard from '../../components/ui/StatCard';
 import SensorPage from '../../components/ui/SensorPage';
 import Trend from '../../components/ui/Trend';
-import TelemetryGauge from '../../components/ui/TelemetryGauge';
 import {
   AlarmToggleButton,
   SafetyBanner,
@@ -244,6 +243,8 @@ const GasMonitorPage = () => {
             unit="ppm"
             status={st.lpg}
             progress={pctOf(data?.lpgGas, 1200)}
+            warnAt={pctOf(thresholdValues.lpgGas?.warning, 1200)}
+            dangerAt={pctOf(thresholdValues.lpgGas?.danger, 1200)}
             subtitle={hint('lpgGas')}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.lpg} prev={prev?.lpg} unit="ppm" upIsBad />}
@@ -256,6 +257,8 @@ const GasMonitorPage = () => {
             unit="ppm"
             status={st.mq2}
             progress={pctOf(data?.mq2_ppm, 1200)}
+            warnAt={pctOf(thresholdValues.mq2_ppm?.warning, 1200)}
+            dangerAt={pctOf(thresholdValues.mq2_ppm?.danger, 1200)}
             subtitle={`Trạng thái mạch: ${data?.mq2_alert || '—'}`}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.mq2} prev={prev?.mq2} unit="ppm" upIsBad />}
@@ -268,6 +271,8 @@ const GasMonitorPage = () => {
             unit="ppm"
             status={st.co}
             progress={pctOf(data?.coGas, 150)}
+            warnAt={pctOf(thresholdValues.coGas?.warning, 150)}
+            dangerAt={pctOf(thresholdValues.coGas?.danger, 150)}
             subtitle={hint('coGas')}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.co} prev={prev?.co} unit="ppm" upIsBad />}
@@ -280,15 +285,17 @@ const GasMonitorPage = () => {
             unit="ppm"
             status={st.mq7}
             progress={pctOf(data?.mq7_ppm, 150)}
+            warnAt={pctOf(thresholdValues.mq7_ppm?.warning, 150)}
+            dangerAt={pctOf(thresholdValues.mq7_ppm?.danger, 150)}
             subtitle={`Trạng thái mạch: ${data?.mq7_danger || '—'}`}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.mq7} prev={prev?.mq7} unit="ppm" upIsBad />}
           />
         </div>
 
-        {/* 3 Thẻ phân tích mức bão hòa & đồng hồ đo trực quan ECharts */}
+        {/* 3 Thẻ phân tích mức bão hòa & đỉnh nồng độ */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <Flame className="size-4 text-orange-500" />
@@ -302,28 +309,27 @@ const GasMonitorPage = () => {
                 {hasData ? ['An toàn', 'Cảnh báo', 'Nguy hiểm'][lpgRank] : 'Chờ mẫu'}
               </span>
             </div>
-            <TelemetryGauge
-              value={typeof data?.lpgGas === 'number' ? data.lpgGas : null}
-              min={0}
-              max={1200}
-              decimals={0}
-              unit="ppm LPG"
-              warnAt={thresholdValues.lpgGas?.warning ?? 300}
-              dangerAt={thresholdValues.lpgGas?.danger ?? 1000}
-              status={st.lpg}
-              ariaLabel="Đồng hồ đo nồng độ khí cháy LPG"
-            />
-            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-              <span className={`font-semibold ${hasData ? LEVELS[lpgRank].tone : 'text-slate-400'}`}>
-                {hasData ? ['Dưới ngưỡng cháy nổ', 'Phát hiện hơi gas nhẹ', 'Nồng độ nguy hiểm!'][lpgRank] : 'Chờ dữ liệu'}
-              </span>
-              <span className="font-mono text-slate-400">
-                {thresholdValues.lpgGas?.warning ?? 300}/{thresholdValues.lpgGas?.danger ?? 1000}
-              </span>
+            <div className={`mt-3 text-lg font-bold ${hasData ? LEVELS[lpgRank].tone : 'text-slate-500'}`}>
+              {hasData ? ['Dưới ngưỡng cháy nổ', 'Phát hiện hơi gas nhẹ', 'Nồng độ nguy hiểm!'][lpgRank] : 'Chờ dữ liệu'}
+            </div>
+            <div className="mt-3">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    hasData ? LEVELS[lpgRank].bar : 'bg-slate-300'
+                  }`}
+                  style={{ width: `${pctOf(data?.lpgGas, 1000) ?? 0}%` }}
+                />
+              </div>
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-400">
+                <span>0 ppm</span>
+                <span>Cảnh báo {thresholdValues.lpgGas?.warning ?? 300}</span>
+                <span>Nguy hiểm {thresholdValues.lpgGas?.danger ?? 1000}</span>
+              </div>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <Wind className="size-4 text-violet-500" />
@@ -337,28 +343,27 @@ const GasMonitorPage = () => {
                 {hasData ? ['An toàn', 'Cảnh báo', 'Nguy hiểm'][coRank] : 'Chờ mẫu'}
               </span>
             </div>
-            <TelemetryGauge
-              value={typeof data?.coGas === 'number' ? data.coGas : null}
-              min={0}
-              max={150}
-              decimals={0}
-              unit="ppm CO"
-              warnAt={thresholdValues.coGas?.warning ?? 35}
-              dangerAt={thresholdValues.coGas?.danger ?? 100}
-              status={st.co}
-              ariaLabel="Đồng hồ đo nồng độ khí độc CO"
-            />
-            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-              <span className={`font-semibold ${hasData ? LEVELS[coRank].tone : 'text-slate-400'}`}>
-                {hasData ? ['Không khí sạch an toàn', 'Tích tụ khí CO nhẹ', 'Ngộ độc CO nguy hiểm!'][coRank] : 'Chờ dữ liệu'}
-              </span>
-              <span className="font-mono text-slate-400">
-                {thresholdValues.coGas?.warning ?? 35}/{thresholdValues.coGas?.danger ?? 100}
-              </span>
+            <div className={`mt-3 text-lg font-bold ${hasData ? LEVELS[coRank].tone : 'text-slate-500'}`}>
+              {hasData ? ['Không khí sạch an toàn', 'Tích tụ khí CO nhẹ', 'Ngộ độc CO nguy hiểm!'][coRank] : 'Chờ dữ liệu'}
+            </div>
+            <div className="mt-3">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    hasData ? LEVELS[coRank].bar : 'bg-slate-300'
+                  }`}
+                  style={{ width: `${pctOf(data?.coGas, 100) ?? 0}%` }}
+                />
+              </div>
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-400">
+                <span>0 ppm</span>
+                <span>Cảnh báo {thresholdValues.coGas?.warning ?? 35}</span>
+                <span>Nguy hiểm {thresholdValues.coGas?.danger ?? 100}</span>
+              </div>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <TrendingUp className="size-4 text-blue-600 dark:text-blue-400" />
@@ -367,25 +372,21 @@ const GasMonitorPage = () => {
               <span className="font-mono text-[11px] text-slate-400">Peak ppm</span>
             </div>
 
-            <div className="my-auto grid grid-cols-2 gap-3 py-3">
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-2.5">
                 <div className="text-[11px] font-medium text-slate-500">Đỉnh LPG</div>
-                <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                <div className="mt-0.5 font-mono text-lg font-bold text-slate-900 tabular-nums">
                   {fmt(stats.lpg?.max, 0)} <span className="text-[10px] font-normal text-slate-400">ppm</span>
                 </div>
-                <div className="mt-1 font-mono text-[10px] text-slate-400">TB: {fmt(stats.lpg?.avg, 1)}</div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">TB: {fmt(stats.lpg?.avg, 1)}</div>
               </div>
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-2.5">
                 <div className="text-[11px] font-medium text-slate-500">Đỉnh CO</div>
-                <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                <div className="mt-0.5 font-mono text-lg font-bold text-slate-900 tabular-nums">
                   {fmt(stats.co?.max, 0)} <span className="text-[10px] font-normal text-slate-400">ppm</span>
                 </div>
-                <div className="mt-1 font-mono text-[10px] text-slate-400">TB: {fmt(stats.co?.avg, 1)}</div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">TB: {fmt(stats.co?.avg, 1)}</div>
               </div>
-            </div>
-
-            <div className="border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-              Tự động thống kê trên {history.length}/{MAX_POINTS} mẫu đo liên tiếp.
             </div>
           </div>
         </div>
