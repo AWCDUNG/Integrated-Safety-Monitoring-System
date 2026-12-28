@@ -65,7 +65,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build & Push Backend Image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./backend
           file: ./backend/Dockerfile
@@ -79,7 +79,7 @@ jobs:
           cache-to: type=gha,scope=backend,mode=max
 
       - name: Build & Push Frontend + NGINX TLS Image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./container-monitor-new
           file: ./container-monitor-new/Dockerfile
