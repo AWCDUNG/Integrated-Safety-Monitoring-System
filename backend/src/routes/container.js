@@ -3,6 +3,13 @@ const express = require('express');
 const router = express.Router();
 const containerCtrl = require('../controllers/containerCtrl');
 const { verifyToken, checkRole } = require('../middlewares/auth');
+const { validateBody, validateParams } = require('../middlewares/validateSchema');
+const {
+  createContainerSchema,
+  updateContainerSchema,
+  assignDriverSchema,
+  objectIdParamSchema,
+} = require('../schemas/apiSchemas');
 
 // Tất cả route container đều yêu cầu đăng nhập
 router.use(verifyToken);
@@ -24,14 +31,14 @@ router.get('/', checkRole(['Admin', 'Guest']), containerCtrl.getAllContainers);
 router.get('/unassigned-drivers', checkRole(['Admin']), containerCtrl.getUnassignedDrivers);
 
 // Tạo / cập nhật / xóa container (Admin)
-router.post('/', checkRole(['Admin']), containerCtrl.createContainer);
-router.patch('/:id', checkRole(['Admin']), containerCtrl.updateContainer);
-router.delete('/:id', checkRole(['Admin']), containerCtrl.deleteContainer);
+router.post('/', checkRole(['Admin']), validateBody(createContainerSchema), containerCtrl.createContainer);
+router.patch('/:id', checkRole(['Admin']), validateParams(objectIdParamSchema), validateBody(updateContainerSchema), containerCtrl.updateContainer);
+router.delete('/:id', checkRole(['Admin']), validateParams(objectIdParamSchema), containerCtrl.deleteContainer);
 
 // Gán tài xế vào container (Admin)
-router.patch('/:id/assign-driver', checkRole(['Admin']), containerCtrl.assignDriver);
+router.patch('/:id/assign-driver', checkRole(['Admin']), validateParams(objectIdParamSchema), validateBody(assignDriverSchema), containerCtrl.assignDriver);
 
 // Gỡ tài xế khỏi container (Admin)
-router.patch('/:id/unassign-driver', checkRole(['Admin']), containerCtrl.unassignDriver);
+router.patch('/:id/unassign-driver', checkRole(['Admin']), validateParams(objectIdParamSchema), containerCtrl.unassignDriver);
 
 module.exports = router;

@@ -21,11 +21,13 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
+          if (id.includes('echarts') || id.includes('zrender')) return 'vendor-charts';
           if (id.includes('leaflet')) return 'vendor-map';
           if (id.includes('socket.io') || id.includes('engine.io') || id.includes('axios')) return 'vendor-net';
           if (id.includes('lucide-react') || id.includes('react-hot-toast')) return 'vendor-ui';
           if (
             id.includes('@tanstack') ||
+            id.includes('zustand') ||
             id.includes('/react/') ||
             id.includes('/react-dom/') ||
             id.includes('/scheduler/') ||

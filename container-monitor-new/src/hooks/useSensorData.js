@@ -1,175 +1,102 @@
-// hooks/useSensorData.js
-import { useEffect, useState, useRef, useCallback } from "react";
-import api, { getErrorMessage } from "@/services/api";
-import { useSocket } from "@/contexts/SocketContext";
+// src/hooks/useSensorData.js
+// Hook cảm biến hợp nhất chạy trên TanStack Query v5 (cache toàn cục) + Zustand telemetryStore (real-time Socket.IO)
+import { useEffect, useState, useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getErrorMessage } from "@/services/api";
 import { useAuth } from "@/contexts/AuthContext";
-
-// Cache cấp module (tải tức thì giữa các trang), gắn với 1 user — đổi user thì xóa
-let cacheOwner = null;
-let cachedContainers = null;
-let cachedLatestData = {};
-
-const syncCacheOwner = (userId) => {
-  if (cacheOwner !== userId) {
-    cacheOwner = userId;
-    cachedContainers = null;
-    cachedLatestData = {};
-  }
-};
+import {
+  queryClient,
+  queryKeys,
+  fetchContainers,
+  fetchDeviceLatest,
+} from "@/lib/queryClient";
+import { useTelemetryStore } from "@/stores/telemetryStore";
 
 export function invalidateContainersCache() {
-  cachedContainers = null;
-  cachedLatestData = {};
+  queryClient.invalidateQueries({ queryKey: ["containers"] });
+  queryClient.invalidateQueries({ queryKey: queryKeys.allDevicesLatest() });
 }
 
 export default function useSensorData() {
-  const { socket } = useSocket();
   const { user } = useAuth();
-  const userId = user?.id ?? null;
   const role = user?.role;
   const canViewFleet = role === "Admin" || role === "Guest";
+  const scope = canViewFleet ? "fleet" : "my";
 
-  const [containers, setContainers] = useState(() => {
-    syncCacheOwner(userId);
-    return cachedContainers || [];
+  const containersQuery = useQuery({
+    queryKey: queryKeys.containers(scope),
+    queryFn: () => fetchContainers(canViewFleet),
+    enabled: Boolean(role),
+    staleTime: 30_000,
   });
-  const initialDevice = containers[0]?.deviceId || "";
-  const [selectedDevice, setSelectedDevice] = useState(initialDevice);
-  const [data, setData] = useState(() => (initialDevice ? cachedLatestData[initialDevice] || null : null));
-  const [loading, setLoading] = useState(() => !initialDevice && !cachedContainers);
-  const [error, setError] = useState("");
-  const selectedDeviceRef = useRef(initialDevice);
 
-  useEffect(() => {
-    syncCacheOwner(userId);
-  }, [userId]);
+  const containers = useMemo(() => containersQuery.data || [], [containersQuery.data]);
+  const [manualDevice, setManualDevice] = useState("");
+
+  // Tự động chọn xe đầu tiên khi chưa chọn hoặc xe đã bị xóa
+  const selectedDevice = useMemo(() => {
+    if (manualDevice && containers.some((c) => c.deviceId === manualDevice)) {
+      return manualDevice;
+    }
+    const firstId = containers[0]?.deviceId;
+    return firstId && firstId !== "undefined" ? firstId : "";
+  }, [manualDevice, containers]);
 
   const handleSelectDevice = useCallback((nextId) => {
-    selectedDeviceRef.current = nextId;
-    setSelectedDevice(nextId);
-    setData(nextId ? cachedLatestData[nextId] || null : null);
-    setError("");
+    setManualDevice(nextId || "");
   }, []);
 
-  // Đồng bộ ref khi device thay đổi từ luồng khởi tạo
+  // Đọc trực tiếp gói real-time từ Zustand cho đúng thiết bị đang xem (cô lập re-render)
+  const liveRecord = useTelemetryStore((state) =>
+    selectedDevice ? state.latestByDevice[selectedDevice] || null : null
+  );
+
+  // Chỉ fetch /device-data/latest nếu chưa có bản mới trong Zustand (hoặc stale > 20s)
+  const latestQuery = useQuery({
+    queryKey: queryKeys.deviceLatest(selectedDevice),
+    queryFn: () => fetchDeviceLatest(selectedDevice),
+    enabled: Boolean(selectedDevice),
+    staleTime: 20_000,
+  });
+
+  // Đồng bộ bản REST vào Zustand nếu chưa có gói Socket.IO mới hơn
   useEffect(() => {
-    selectedDeviceRef.current = selectedDevice;
-    if (!selectedDevice) return;
-    const cached = cachedLatestData[selectedDevice];
-    queueMicrotask(() => {
-      setData(cached || null);
-      if (cached) setLoading(false);
-    });
-  }, [selectedDevice]);
+    if (latestQuery.data?.deviceId) {
+      useTelemetryStore.getState().hydrateMany([latestQuery.data]);
+    }
+  }, [latestQuery.data]);
 
-  // Danh sách xe: Admin/Guest (chỉ đọc) → /containers, Driver → /containers/my
-  useEffect(() => {
-    if (!role) return;
-    let cancelled = false;
+  const data = useMemo(() => {
+    const candidate = liveRecord || latestQuery.data || null;
+    if (candidate && (!selectedDevice || !candidate.deviceId || candidate.deviceId === selectedDevice)) {
+      return candidate;
+    }
+    return null;
+  }, [liveRecord, latestQuery.data, selectedDevice]);
 
-    const loadContainers = async () => {
-      try {
-        const response = await api.get(canViewFleet ? "/containers" : "/containers/my");
-        const raw = response.data.data;
-        const list = canViewFleet ? raw || [] : raw ? [raw] : [];
-        if (cancelled) return;
+  const loading =
+    (containersQuery.isLoading && containers.length === 0) ||
+    (Boolean(selectedDevice) && !data && latestQuery.isLoading);
 
-        cachedContainers = list;
-        setContainers(list);
-        setError("");
+  const error = useMemo(() => {
+    if (containersQuery.isError && containers.length === 0) {
+      return getErrorMessage(
+        containersQuery.error,
+        "Không thể tải danh sách container. Đang hiển thị giao diện ở chế độ chờ."
+      );
+    }
+    if (latestQuery.isError && !data && latestQuery.error?.response?.status === 403) {
+      return "Bạn không có quyền truy cập thiết bị này.";
+    }
+    return "";
+  }, [containersQuery.isError, containersQuery.error, containers.length, latestQuery.isError, latestQuery.error, data]);
 
-        const firstId = list[0]?.deviceId;
-        if (!selectedDeviceRef.current && firstId && firstId !== "undefined") {
-          handleSelectDevice(firstId);
-        } else if (list.length === 0 || !firstId || firstId === "undefined") {
-          setLoading(false);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        if (!canViewFleet && err.response?.status === 404) {
-          // Driver chưa được gán xe — không coi là lỗi chặn giao diện
-          cachedContainers = [];
-          setContainers([]);
-          setError("");
-          setLoading(false);
-          return;
-        }
-        if (!cachedContainers) {
-          setError(getErrorMessage(err, "Không thể tải danh sách container. Đang hiển thị giao diện ở chế độ chờ."));
-          setLoading(false);
-        }
-      }
-    };
-
-    loadContainers();
-    return () => {
-      cancelled = true;
-    };
-  }, [role, canViewFleet, handleSelectDevice]);
-
-  // Lấy dữ liệu mới nhất khi chọn thiết bị (không báo lỗi đỏ khi thiết bị chưa gửi gói tin đầu tiên)
-  useEffect(() => {
-    if (!selectedDevice || selectedDevice === "undefined") return;
-    let cancelled = false;
-
-    queueMicrotask(() => {
-      if (cancelled) return;
-      if (!cachedLatestData[selectedDevice]) setLoading(true);
-      setError("");
-    });
-
-    api
-      .get("/device-data/latest", { params: { deviceId: selectedDevice } })
-      .then((response) => {
-        if (cancelled) return;
-        const item = response.data.data;
-        if (item) {
-          cachedLatestData[selectedDevice] = item;
-          setData(item);
-        } else if (!cachedLatestData[selectedDevice]) {
-          setData(null);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (!cachedLatestData[selectedDevice]) {
-          setData(null);
-          if (err.response?.status === 403) {
-            setError("Bạn không có quyền truy cập thiết bị này.");
-          }
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedDevice]);
-
-  // Real-time: Admin/Guest nhận mọi xe, Driver chỉ nhận xe của mình (server chia room)
-  useEffect(() => {
-    if (!socket) return;
-
-    const handleNewData = (newRecord) => {
-      if (!newRecord?.deviceId) return;
-      cachedLatestData[newRecord.deviceId] = newRecord;
-      if (newRecord.deviceId === selectedDeviceRef.current) {
-        setData(newRecord);
-        setError("");
-        setLoading(false);
-      }
-    };
-
-    socket.on("newDeviceData", handleNewData);
-    return () => socket.off("newDeviceData", handleNewData);
-  }, [socket]);
-
-  const matchedData =
-    data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice)
-      ? data
-      : null;
-
-  return { data: matchedData, containers, selectedDevice, setSelectedDevice: handleSelectDevice, loading, error };
+  return {
+    data,
+    containers,
+    selectedDevice,
+    setSelectedDevice: handleSelectDevice,
+    loading,
+    error,
+  };
 }

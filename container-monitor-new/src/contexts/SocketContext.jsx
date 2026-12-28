@@ -1,8 +1,11 @@
 // src/contexts/SocketContext.jsx
 // Context quản lý kết nối Socket.IO — tự động connect/disconnect theo auth state
+// Đồng bộ luồng cảm biến real-time tập trung vào Zustand telemetryStore và làm mới TanStack Query cache khi có sự kiện.
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
+import { useTelemetryStore } from '../stores/telemetryStore';
+import { queryClient, queryKeys } from '../lib/queryClient';
 
 const getSocketUrl = () => {
   if (import.meta.env.VITE_SOCKET_URL) return import.meta.env.VITE_SOCKET_URL;
@@ -31,6 +34,7 @@ export const SocketProvider = ({ children }) => {
   // Chỉ nối lại khi đổi người dùng (login/logout), không phải mỗi lần object user đổi
   useEffect(() => {
     if (!userId || !window.localStorage.getItem('token')) {
+      useTelemetryStore.getState().setConnected(false);
       queueMicrotask(() => {
         setSocket(null);
         setConnected(false);
@@ -54,23 +58,37 @@ export const SocketProvider = ({ children }) => {
     newSocket.on('connect', () => {
       console.log('[Socket.IO] ✅ Đã kết nối:', newSocket.id);
       setConnected(true);
+      useTelemetryStore.getState().setConnected(true);
     });
 
     newSocket.on('disconnect', (reason) => {
       console.log('[Socket.IO] ❌ Ngắt kết nối:', reason);
       setConnected(false);
+      useTelemetryStore.getState().setConnected(false);
+    });
+
+    // Luồng cảm biến tập trung nuôi toàn bộ app qua Zustand (không mất dữ liệu khi đổi trang)
+    newSocket.on('newDeviceData', (record) => {
+      if (record?.deviceId) {
+        useTelemetryStore.getState().ingestRecord(record);
+      }
+    });
+
+    // Đồng bộ cache nền cho lịch trình đang chạy khi có cập nhật
+    newSocket.on('schedule:updated', () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.activeTrips() });
     });
 
     newSocket.on('connect_error', (err) => {
       console.warn('[Socket.IO] ⚠️ Lỗi kết nối:', err.message);
       setConnected(false);
+      useTelemetryStore.getState().setConnected(false);
 
       if (FATAL_AUTH_ERRORS.includes(err.message)) {
         newSocket.disconnect();
         logout();
         return;
       }
-      // Server từ chối (VD AUTH_ERROR) thì socket không tự nối lại → tự thử lại sau 5s
       if (!newSocket.active) {
         clearTimeout(retryTimer);
         retryTimer = setTimeout(() => newSocket.connect(), 5000);
@@ -81,6 +99,7 @@ export const SocketProvider = ({ children }) => {
 
     return () => {
       clearTimeout(retryTimer);
+      useTelemetryStore.getState().setConnected(false);
       newSocket.removeAllListeners();
       newSocket.disconnect();
     };

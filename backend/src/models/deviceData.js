@@ -46,7 +46,8 @@ const deviceDataSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now, expires: 30 * 24 * 60 * 60 }
 });
 
-// Index compound để truy vấn nhanh: lấy data mới nhất theo deviceId
+// Index compound để truy vấn nhanh: lấy data mới nhất theo deviceId (cả direct lẫn hardware)
 deviceDataSchema.index({ deviceId: 1, timestamp: -1 });
+deviceDataSchema.index({ deviceId: 1, source: 1, timestamp: -1 });
 
 module.exports = mongoose.model('DeviceData', deviceDataSchema);

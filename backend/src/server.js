@@ -28,6 +28,7 @@ const scheduleRoutes = require('./routes/schedule');
 const reportRoutes = require('./routes/report');
 const uploadRoutes = require('./routes/upload');
 const roadHazardRoutes = require('./routes/roadHazard');
+const docsRoutes = require('./routes/docs');
 const { serveFile, cleanupExpiredUploads } = require('./controllers/uploadCtrl');
 
 const log = createModuleLogger('server');
@@ -122,6 +123,7 @@ const metricsHandler = async (req, res, next) => {
 
 app.get('/metrics', verifyMetricsAccess, metricsHandler);
 app.get('/api/metrics', verifyMetricsAccess, metricsHandler);
+app.use('/api', apiLimiter, docsRoutes);
 
 app.use('/api/auth', apiLimiter, authRoutes);
 app.use('/api/containers', apiLimiter, containerRoutes);

@@ -1,6 +1,7 @@
 // src/pages/gps/GPSTrackingPage.jsx
 // Theo dõi Hành trình & Định vị GPS — Tích hợp Định tuyến lộ trình an toàn (A → B), vệt hành trình & bản đồ toàn khung hình
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   MapPin,
   Navigation,
@@ -36,6 +37,14 @@ import StatCard from '../../components/ui/StatCard';
 import TelemetrySourceBadge from '../../components/ui/TelemetrySourceBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
+import {
+  queryKeys,
+  fetchContainers,
+  fetchAllDevicesLatest,
+  fetchDeviceLatest,
+  fetchDeviceHistory,
+} from '../../lib/queryClient';
+import { useTelemetryStore } from '../../stores/telemetryStore';
 import { FitAllMarkers } from '../dashboard/components/MapComponents';
 import { createTruckIcon, routeOriginIcon, userLocationIcon } from '../dashboard/components/mapIcons';
 import { getVehicleAlertInfo, useThresholds } from '../../lib/thresholds';
@@ -145,14 +154,11 @@ const MapSyncController = ({
 };
 
 const GPSTrackingPage = () => {
-  const { isAdmin, isGuest } = useAuth();
+  const { user, isAdmin, isGuest } = useAuth();
   const { socket, connected } = useSocket();
   const { statusOf, hint, values: thresholdValues } = useThresholds();
-  const [data, setData] = useState(null);
-  const [containers, setContainers] = useState([]);
-  const [selectedDevice, setSelectedDevice] = useState('');
-  const [allDevicesData, setAllDevicesData] = useState([]);
-  const [trail, setTrail] = useState([]);
+  const [manualDevice, setManualDevice] = useState('');
+  const [liveTrailExtra, setLiveTrailExtra] = useState({ key: '', points: [] });
   const [trailWindow, setTrailWindow] = useState('3h');
   const [showTrail, setShowTrail] = useState(true);
   const [followVehicle, setFollowVehicle] = useState(true);
@@ -164,26 +170,133 @@ const GPSTrackingPage = () => {
   const [tileKey, setTileKey] = useState('google');
   const [fitTrigger, setFitTrigger] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [reportPickMode, setReportPickMode] = useState(false);
   const [pendingReportCoord, setPendingReportCoord] = useState(null);
   const roadHazardsCtrl = useRoadHazards();
 
-  const selectedDeviceRef = useRef('');
-  const allDevicesRef = useRef([]);
-  const containersRef = useRef([]);
+  const canViewFleet = isAdmin() || isGuest();
+  const scope = canViewFleet ? 'fleet' : 'my';
+  const hasUser = Boolean(user?.role);
+
+  const containersQuery = useQuery({
+    queryKey: queryKeys.containers(scope),
+    queryFn: () => fetchContainers(canViewFleet),
+    enabled: hasUser,
+    staleTime: 30_000,
+  });
+
+  const containers = useMemo(() => containersQuery.data || [], [containersQuery.data]);
+
+  const selectedDevice = useMemo(() => {
+    if (manualDevice && containers.some((c) => c.deviceId === manualDevice)) {
+      return manualDevice;
+    }
+    return containers[0]?.deviceId || '';
+  }, [manualDevice, containers]);
+
+  const setSelectedDevice = (nextDevice) => {
+    setManualDevice(nextDevice || '');
+    setIsReplaying(false);
+    setReplayPaused(false);
+    setReplayIdx(0);
+  };
+
+  const allLatestQuery = useQuery({
+    queryKey: queryKeys.allDevicesLatest(),
+    queryFn: fetchAllDevicesLatest,
+    enabled: hasUser && canViewFleet,
+    staleTime: 15_000,
+  });
+
+  const singleLatestQuery = useQuery({
+    queryKey: queryKeys.deviceLatest(selectedDevice),
+    queryFn: () => fetchDeviceLatest(selectedDevice),
+    enabled: hasUser && !canViewFleet && Boolean(selectedDevice),
+    staleTime: 15_000,
+  });
 
   useEffect(() => {
-    containersRef.current = containers;
-  }, [containers]);
+    if (Array.isArray(allLatestQuery.data) && allLatestQuery.data.length > 0) {
+      useTelemetryStore.getState().hydrateMany(allLatestQuery.data);
+    }
+  }, [allLatestQuery.data]);
 
+  useEffect(() => {
+    if (singleLatestQuery.data?.deviceId) {
+      useTelemetryStore.getState().hydrateMany([singleLatestQuery.data]);
+    }
+  }, [singleLatestQuery.data]);
+
+  const latestByDevice = useTelemetryStore((state) => state.latestByDevice);
+
+  const allDevicesData = useMemo(() => {
+    const restFallback = new Map();
+    if (Array.isArray(allLatestQuery.data)) {
+      for (const d of allLatestQuery.data) {
+        if (d?.deviceId) restFallback.set(d.deviceId, d);
+      }
+    } else if (singleLatestQuery.data?.deviceId) {
+      restFallback.set(singleLatestQuery.data.deviceId, singleLatestQuery.data);
+    }
+
+    return containers
+      .map((c) => ({
+        container: c,
+        data: latestByDevice[c.deviceId] || restFallback.get(c.deviceId) || null,
+      }))
+      .filter((r) => isValidGpsCoord(r.data?.latitude, r.data?.longitude));
+  }, [containers, latestByDevice, allLatestQuery.data, singleLatestQuery.data]);
+
+  const data = useMemo(() => {
+    if (!selectedDevice) return null;
+    if (latestByDevice[selectedDevice]) return latestByDevice[selectedDevice];
+    const fromAll = Array.isArray(allLatestQuery.data)
+      ? allLatestQuery.data.find((d) => d.deviceId === selectedDevice)
+      : null;
+    return fromAll || singleLatestQuery.data || null;
+  }, [selectedDevice, latestByDevice, allLatestQuery.data, singleLatestQuery.data]);
+
+  const loading = containersQuery.isLoading && containers.length === 0;
+
+  // Tải vệt hành trình tối ưu chỉ lấy các trường GPS (fields='gps' giảm ~75% dung lượng JSON)
+  const trailFromIso = useMemo(() => getTrailWindowFromIso(trailWindow), [trailWindow]);
+  const trailKey = `${selectedDevice}:${trailWindow}`;
+  const historyQuery = useQuery({
+    queryKey: queryKeys.deviceHistory(selectedDevice, {
+      limit: 500,
+      from: trailFromIso || '',
+      fields: 'gps',
+    }),
+    queryFn: () =>
+      fetchDeviceHistory(selectedDevice, {
+        limit: 500,
+        from: trailFromIso || undefined,
+        fields: 'gps',
+      }),
+    enabled: Boolean(selectedDevice && selectedDevice !== 'undefined'),
+    staleTime: 25_000,
+  });
+
+  const baseTrail = useMemo(
+    () => buildTrailPoints(historyQuery.data || [], 500),
+    [historyQuery.data]
+  );
+
+  const trail = useMemo(() => {
+    if (liveTrailExtra.key !== trailKey || liveTrailExtra.points.length === 0) {
+      return baseTrail;
+    }
+    let merged = baseTrail;
+    for (const pt of liveTrailExtra.points) {
+      merged = appendLiveTrailPoint(merged, pt, 500);
+    }
+    return merged;
+  }, [baseTrail, liveTrailExtra, trailKey]);
+
+  const selectedDeviceRef = useRef('');
   useEffect(() => {
     selectedDeviceRef.current = selectedDevice;
   }, [selectedDevice]);
-
-  useEffect(() => {
-    allDevicesRef.current = allDevicesData;
-  }, [allDevicesData]);
 
   const currentContainer = containers.find((c) => c.deviceId === selectedDevice) || null;
   const lat = data?.latitude;
@@ -242,121 +355,6 @@ const GPSTrackingPage = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen, planner.pickMode, effectiveReportPickMode, pendingReportCoord]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const canViewFleet = isAdmin() || isGuest();
-
-    const loadInitial = async () => {
-      try {
-        let list = [];
-        let allData = [];
-
-        if (canViewFleet) {
-          const [cRes, dRes] = await Promise.all([
-            api.get('/containers'),
-            api.get('/device-data/all').catch(() => ({ data: { data: [] } })),
-          ]);
-          list = cRes.data?.data || [];
-          allData = dRes.data?.data || [];
-        } else {
-          const myRes = await api.get('/containers/my').catch(() => ({ data: { data: null } }));
-          if (myRes.data?.data) {
-            const myContainer = myRes.data.data;
-            list = [myContainer];
-            if (myContainer.deviceId) {
-              const latestRes = await api
-                .get('/device-data/latest', { params: { deviceId: myContainer.deviceId } })
-                .catch(() => ({ data: { data: null } }));
-              if (latestRes.data?.data) allData = [latestRes.data.data];
-            }
-          }
-        }
-
-        if (cancelled) return;
-        setContainers(list);
-
-        const results = list.map((c) => ({
-          container: c,
-          data: allData.find((d) => d.deviceId === c.deviceId) || null,
-        }));
-        setAllDevicesData(results.filter((r) => isValidGpsCoord(r.data?.latitude, r.data?.longitude)));
-
-        if (list.length > 0 && list[0]?.deviceId) {
-          const firstDevice = list[0].deviceId;
-          setSelectedDevice(firstDevice);
-          const firstData = allData.find((d) => d.deviceId === firstDevice) || null;
-          setData(firstData);
-        }
-      } catch (err) {
-        if (!cancelled) toast.error(getErrorMessage(err, 'Không tải được dữ liệu GPS phương tiện'));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    loadInitial();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAdmin, isGuest]);
-
-  // Tải thông số mới nhất khi chọn xe
-  useEffect(() => {
-    if (!selectedDevice || selectedDevice === 'undefined') return;
-    let cancelled = false;
-
-    const found = allDevicesRef.current.find((item) => item.container?.deviceId === selectedDevice);
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setData(found?.data || null);
-      }
-    });
-
-    api
-      .get('/device-data/latest', { params: { deviceId: selectedDevice } })
-      .then((latestRes) => {
-        if (!cancelled) setData(latestRes.data?.data || found?.data || null);
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedDevice]);
-
-  // Tải vệt hành trình theo khung giờ (lên tới 500 điểm)
-  useEffect(() => {
-    if (!selectedDevice || selectedDevice === 'undefined') return;
-    let cancelled = false;
-
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setIsReplaying(false);
-        setReplayPaused(false);
-        setReplayIdx(0);
-      }
-    });
-
-    const fromIso = getTrailWindowFromIso(trailWindow);
-    const params = { deviceId: selectedDevice, limit: 500 };
-    if (fromIso) params.from = fromIso;
-
-    api
-      .get('/device-data/history', { params })
-      .then((histRes) => {
-        if (cancelled) return;
-        const pts = buildTrailPoints(histRes.data?.data || [], 500);
-        setTrail(pts);
-      })
-      .catch(() => {
-        if (!cancelled) setTrail([]);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedDevice, trailWindow]);
-
   // Vòng lặp Phát lại (Replay) hành trình đã đi
   useEffect(() => {
     if (!isReplaying || replayPaused || trail.length < 2) return;
@@ -373,35 +371,25 @@ const GPSTrackingPage = () => {
     return () => clearInterval(timer);
   }, [isReplaying, replayPaused, replaySpeed, trail.length]);
 
+  // Nối điểm GPS mới từ Socket.IO trực tiếp vào vệt hành trình đang hiển thị
   useEffect(() => {
     if (!socket) return;
     const handleNewData = (newRecord) => {
       if (!newRecord?.deviceId) return;
+      if (newRecord.deviceId !== selectedDeviceRef.current) return;
+      if (!isValidGpsCoord(newRecord.latitude, newRecord.longitude)) return;
 
-      if (newRecord.deviceId === selectedDeviceRef.current) {
-        setData(newRecord);
-        setTrail((prev) => appendLiveTrailPoint(prev, newRecord, 500));
-      }
-
-      if (isValidGpsCoord(newRecord.latitude, newRecord.longitude)) {
-        setAllDevicesData((prev) => {
-          const idx = prev.findIndex((item) => item.container?.deviceId === newRecord.deviceId);
-          if (idx >= 0) {
-            const updated = [...prev];
-            updated[idx] = { ...updated[idx], data: newRecord };
-            return updated;
-          }
-          const matched = containersRef.current.find((c) => c.deviceId === newRecord.deviceId);
-          return matched ? [...prev, { container: matched, data: newRecord }] : prev;
-        });
-      }
+      setLiveTrailExtra((prev) => {
+        const list = prev.key === trailKey ? prev.points : [];
+        return { key: trailKey, points: [...list, newRecord].slice(-250) };
+      });
     };
 
     socket.on('newDeviceData', handleNewData);
     return () => {
       socket.off('newDeviceData', handleNewData);
     };
-  }, [socket]);
+  }, [socket, trailKey]);
 
   const mapCenter = useMemo(
     () => (isValidGpsCoord(lat, lng) ? [lat, lng] : [10.7769, 106.7009]),
@@ -797,7 +785,12 @@ const GPSTrackingPage = () => {
               <button
                 key={w.key}
                 type="button"
-                onClick={() => setTrailWindow(w.key)}
+                onClick={() => {
+                  setTrailWindow(w.key);
+                  setIsReplaying(false);
+                  setReplayPaused(false);
+                  setReplayIdx(0);
+                }}
                 className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
                   trailWindow === w.key
                     ? 'border-blue-600 bg-blue-600 text-white'

@@ -17,8 +17,26 @@ const {
 
 const log = createModuleLogger('deviceDataCtrl');
 
-const TTL_LATEST = 30;
+const TTL_LATEST = 120;
 const TTL_CONTAINER_IDS = 60;
+
+// Whitelist projection cho /api/device-data/history — giảm 70-80% payload khi chỉ cần GPS hoặc từng nhóm cảm biến
+const HISTORY_FIELD_PROJECTIONS = {
+  gps: ['deviceId', 'source', 'isSimulated', 'latitude', 'longitude', 'speed', 'isValid', 'motionStatus', 'timestamp'],
+  env: ['deviceId', 'source', 'isSimulated', 'temperatureIndoor', 'humidity', 'dewPoint', 'timestamp'],
+  gas: ['deviceId', 'source', 'isSimulated', 'lpgGas', 'mq2_ppm', 'mq2_alert', 'coGas', 'mq7_ppm', 'mq7_danger', 'timestamp'],
+  motion: ['deviceId', 'source', 'isSimulated', 'roll', 'pitch', 'tiltAngle', 'shockDetected', 'vibration', 'motionStatus', 'speed', 'timestamp'],
+  security: ['deviceId', 'source', 'isSimulated', 'flameIntensity', 'flameDetected', 'fireRisk', 'lightIntensity', 'lightLeakDetected', 'timestamp'],
+};
+
+const pickFields = (row, fields) => {
+  if (!row || !fields) return row;
+  const out = {};
+  for (const k of fields) {
+    if (row[k] !== undefined) out[k] = row[k];
+  }
+  return out;
+};
 // Tắt nhân bản mặc định: chỉ bật multiplex khi chủ động đặt MULTIPLEX_DEVICE_ID trong .env
 const getMultiplexId = () => (process.env.MULTIPLEX_DEVICE_ID || '').trim();
 
@@ -233,7 +251,7 @@ exports.getLatestData = async (req, res) => {
 // ==========================================
 exports.getHistoryData = async (req, res) => {
   try {
-    const { deviceId, from, to } = req.query;
+    const { deviceId, from, to, fields } = req.query;
     if (!isDeviceId(deviceId)) return fail(res, 400, 'Thiếu deviceId hợp lệ!');
     if (!(await canAccessDevice(req, deviceId))) {
       return fail(res, 403, 'Bạn không có quyền xem thiết bị này!');
@@ -242,6 +260,7 @@ exports.getHistoryData = async (req, res) => {
     const hardware = isHardwareDevice(deviceId);
     const useSample = !hardware && isSampleFallbackEnabled();
     const limit = toInt(req.query.limit, 50, 1, 500);
+    const selectedFields = fields && fields !== 'all' ? HISTORY_FIELD_PROJECTIONS[fields] || null : null;
 
     const query = hardware ? { deviceId } : { deviceId, source: 'direct' };
     const tsRange = {};
@@ -255,7 +274,11 @@ exports.getHistoryData = async (req, res) => {
     }
     if (Object.keys(tsRange).length) query.timestamp = tsRange;
 
-    const history = await DeviceData.find(query).sort({ timestamp: -1 }).limit(limit).lean();
+    let findCursor = DeviceData.find(query).sort({ timestamp: -1 }).limit(limit);
+    if (selectedFields && typeof findCursor.select === 'function') {
+      findCursor = findCursor.select(selectedFields.join(' '));
+    }
+    const history = await findCursor.lean();
 
     if (history.length === 0 && useSample && (await Container.exists({ deviceId }))) {
       let sampleRows = buildSampleHistory(deviceId, limit);
@@ -266,6 +289,9 @@ exports.getHistoryData = async (req, res) => {
           const ms = new Date(r.timestamp).getTime();
           return ms >= minMs && ms <= maxMs;
         });
+      }
+      if (selectedFields) {
+        sampleRows = sampleRows.map((r) => pickFields(r, selectedFields));
       }
       return res.json({ status: 'success', count: sampleRows.length, data: sampleRows, _source: 'sample-ram' });
     }

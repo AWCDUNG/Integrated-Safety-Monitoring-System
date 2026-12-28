@@ -7,6 +7,8 @@ const ctrl = require('../controllers/deviceDataCtrl');
 const { verifyApiKey } = require('../middlewares/apiKey');
 const { verifyToken, checkRole } = require('../middlewares/auth');
 const { apiLimiter } = require('../middlewares/rateLimiter');
+const { validateQuery } = require('../middlewares/validateSchema');
+const { deviceLatestQuerySchema, deviceHistoryQuerySchema } = require('../schemas/apiSchemas');
 
 const ALL_ROLES = ['Admin', 'Driver', 'Guest'];
 const FLEET_VIEW = ['Admin', 'Guest'];
@@ -14,9 +16,9 @@ const FLEET_VIEW = ['Admin', 'Guest'];
 // Thiết bị gửi dữ liệu — API Key
 router.post('/', verifyApiKey, ctrl.postDeviceData);
 
-// Frontend đọc — JWT + role + rate limit (Guest chỉ đọc; Driver chỉ xem được xe của mình)
-router.get('/latest',  apiLimiter, verifyToken, checkRole(ALL_ROLES),  ctrl.getLatestData);
-router.get('/history', apiLimiter, verifyToken, checkRole(ALL_ROLES),  ctrl.getHistoryData);
+// Frontend đọc — JWT + role + rate limit + Zod query validation
+router.get('/latest',  apiLimiter, verifyToken, checkRole(ALL_ROLES), validateQuery(deviceLatestQuerySchema),  ctrl.getLatestData);
+router.get('/history', apiLimiter, verifyToken, checkRole(ALL_ROLES), validateQuery(deviceHistoryQuerySchema), ctrl.getHistoryData);
 router.get('/all',     apiLimiter, verifyToken, checkRole(FLEET_VIEW), ctrl.getAllDevicesLatest);
 
 module.exports = router;

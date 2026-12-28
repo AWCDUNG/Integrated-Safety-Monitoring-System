@@ -2,6 +2,7 @@
 // Trung tâm điều hành tổng quan — Bản đồ toàn khung hình + Bảng chẩn đoán ngang + 8 thẻ đo lường
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import {
   Truck,
   ShieldCheck,
@@ -22,14 +23,22 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
-import api from '../../services/api';
 import toast from 'react-hot-toast';
 import { useThresholds, worse, fromDeviceAlert, getVehicleAlertInfo } from '../../lib/thresholds';
+import {
+  queryKeys,
+  fetchContainers,
+  fetchAllDevicesLatest,
+  fetchDeviceLatest,
+  fetchActiveTrips,
+} from '../../lib/queryClient';
+import { useTelemetryStore } from '../../stores/telemetryStore';
 import CommandCenter from './components/CommandCenter';
 import VehicleStrip from './components/VehicleStrip';
 import { SensorCard } from './components/SensorWidgets';
 
-const DashboardMap = lazy(() => import('./components/DashboardMap'));
+const loadDashboardMap = () => import('./components/DashboardMap');
+const DashboardMap = lazy(loadDashboardMap);
 
 function formatTime(date) {
   return new Date(date || Date.now()).toLocaleTimeString('vi-VN', {
@@ -85,169 +94,120 @@ function KpiCard({ icon: Icon, tone = 'blue', label, value, unit, subtitle, onCl
 }
 
 const DashboardPage = () => {
-  const { isAdmin, isGuest } = useAuth();
-  const { socket, connected } = useSocket();
+  const { user, isAdmin, isGuest } = useAuth();
+  const { connected } = useSocket();
   const { values: thresholdValues, statusOf, hint } = useThresholds();
   const navigate = useNavigate();
 
-  const [containers, setContainers] = useState([]);
-  const [selectedContainer, setSelectedContainer] = useState(null);
-  const [data, setData] = useState(null);
-  const [allDevicesData, setAllDevicesData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState(null);
+  const [selectedContainerId, setSelectedContainerId] = useState(null);
   const [flyTo, setFlyTo] = useState(null);
   const [routeCoords, setRouteCoords] = useState(null);
   const [routeInfo, setRouteInfo] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
-  const [activeTrips, setActiveTrips] = useState([]);
 
-  const selectedContainerRef = useRef(null);
   const allDevicesRef = useRef([]);
   const adminOnly = isAdmin();
   const canViewFleet = adminOnly || isGuest();
+  const scope = canViewFleet ? 'fleet' : 'my';
+  const hasUser = Boolean(user?.role);
+
+  // Tải trước chunk bản đồ ngay khi vào Dashboard để mở bản đồ nhanh hơn
+  useEffect(() => {
+    void loadDashboardMap();
+  }, []);
+
+  // TanStack Query: danh sách xe + trạng thái mới nhất + chuyến hàng đang chạy (chuyển trang 0ms)
+  const containersQuery = useQuery({
+    queryKey: queryKeys.containers(scope),
+    queryFn: () => fetchContainers(canViewFleet),
+    enabled: hasUser,
+    staleTime: 30_000,
+  });
+
+  const containers = useMemo(() => containersQuery.data || [], [containersQuery.data]);
+
+  const allLatestQuery = useQuery({
+    queryKey: queryKeys.allDevicesLatest(),
+    queryFn: fetchAllDevicesLatest,
+    enabled: hasUser && canViewFleet,
+    staleTime: 15_000,
+  });
+
+  const driverDeviceId = !canViewFleet ? containers[0]?.deviceId || '' : '';
+  const driverLatestQuery = useQuery({
+    queryKey: queryKeys.deviceLatest(driverDeviceId),
+    queryFn: () => fetchDeviceLatest(driverDeviceId),
+    enabled: hasUser && !canViewFleet && Boolean(driverDeviceId),
+    staleTime: 15_000,
+  });
+
+  const tripsQuery = useQuery({
+    queryKey: queryKeys.activeTrips(),
+    queryFn: fetchActiveTrips,
+    enabled: hasUser,
+    staleTime: 20_000,
+  });
+
+  const activeTrips = useMemo(() => tripsQuery.data || [], [tripsQuery.data]);
+
+  // Nạp dữ liệu REST vào Zustand telemetryStore mà không ghi đè gói Socket.IO mới hơn
+  useEffect(() => {
+    if (Array.isArray(allLatestQuery.data) && allLatestQuery.data.length > 0) {
+      useTelemetryStore.getState().hydrateMany(allLatestQuery.data);
+    }
+  }, [allLatestQuery.data]);
 
   useEffect(() => {
-    selectedContainerRef.current = selectedContainer;
-  }, [selectedContainer]);
+    if (driverLatestQuery.data?.deviceId) {
+      useTelemetryStore.getState().hydrateMany([driverLatestQuery.data]);
+    }
+  }, [driverLatestQuery.data]);
+
+  // Luồng cảm biến thời gian thực toàn đội xe từ Zustand (1 listener duy nhất ở SocketContext)
+  const latestByDevice = useTelemetryStore((state) => state.latestByDevice);
+
+  const allDevicesData = useMemo(() => {
+    const restFallback = new Map();
+    if (Array.isArray(allLatestQuery.data)) {
+      for (const d of allLatestQuery.data) {
+        if (d?.deviceId) restFallback.set(d.deviceId, d);
+      }
+    } else if (driverLatestQuery.data?.deviceId) {
+      restFallback.set(driverLatestQuery.data.deviceId, driverLatestQuery.data);
+    }
+
+    return containers.map((c) => ({
+      container: c,
+      data: latestByDevice[c.deviceId] || restFallback.get(c.deviceId) || null,
+    }));
+  }, [containers, latestByDevice, allLatestQuery.data, driverLatestQuery.data]);
 
   useEffect(() => {
     allDevicesRef.current = allDevicesData;
   }, [allDevicesData]);
 
+  const selectedContainer = useMemo(() => {
+    if (!containers.length) return null;
+    if (selectedContainerId) {
+      const matched = containers.find((c) => c._id === selectedContainerId);
+      if (matched) return matched;
+    }
+    return containers[0];
+  }, [containers, selectedContainerId]);
+
+  const selectedDeviceForLatest = selectedContainer?.deviceId || '';
+  const data = useMemo(() => {
+    if (!selectedDeviceForLatest) return null;
+    return allDevicesData.find((item) => item.container?.deviceId === selectedDeviceForLatest)?.data || null;
+  }, [allDevicesData, selectedDeviceForLatest]);
+
+  const lastUpdated = data?.timestamp ? formatTime(data.timestamp) : null;
+  const loading = containersQuery.isLoading && containers.length === 0;
+
   const handleSelectContainer = useCallback((c) => {
     if (!c) return;
-    setSelectedContainer(c);
-    selectedContainerRef.current = c;
-
-    const cached = allDevicesRef.current.find((v) => v.container?._id === c._id)?.data;
-    if (cached) {
-      setData(cached);
-      setLastUpdated(cached.timestamp ? formatTime(cached.timestamp) : null);
-    } else {
-      setData(null);
-      setLastUpdated(null);
-      if (c.deviceId) {
-        api
-          .get('/device-data/latest', { params: { deviceId: c.deviceId } })
-          .then((res) => {
-            if (selectedContainerRef.current?._id === c._id && res.data?.data) {
-              setData(res.data.data);
-              if (res.data.data.timestamp) setLastUpdated(formatTime(res.data.data.timestamp));
-            }
-          })
-          .catch(() => {});
-      }
-    }
+    setSelectedContainerId(c._id);
   }, []);
-
-  // Load song song containers + telemetry mới nhất + lịch trình đang chạy
-  useEffect(() => {
-    let isMounted = true;
-    const fleetAccess = isAdmin() || isGuest();
-
-    const fetchInitialData = async () => {
-      try {
-        let list = [];
-        let allData = [];
-
-        if (fleetAccess) {
-          const [containersRes, allDataRes, tripsRes] = await Promise.all([
-            api.get('/containers'),
-            api.get('/device-data/all').catch(() => ({ data: { data: [] } })),
-            api.get('/schedules/active').catch(() => ({ data: { data: [] } })),
-          ]);
-          list = containersRes.data?.data || [];
-          allData = allDataRes.data?.data || [];
-          if (isMounted) setActiveTrips(tripsRes.data?.data || []);
-        } else {
-          const [myRes, tripsRes] = await Promise.all([
-            api.get('/containers/my').catch(() => ({ data: { data: null } })),
-            api.get('/schedules/active').catch(() => ({ data: { data: [] } })),
-          ]);
-          if (isMounted) setActiveTrips(tripsRes.data?.data || []);
-          if (myRes.data?.data) {
-            const myContainer = myRes.data.data;
-            list = [myContainer];
-            if (myContainer.deviceId) {
-              const latestRes = await api
-                .get('/device-data/latest', { params: { deviceId: myContainer.deviceId } })
-                .catch(() => ({ data: { data: null } }));
-              if (latestRes.data?.data) allData = [latestRes.data.data];
-            }
-          }
-        }
-
-        if (!isMounted) return;
-
-        const results = list.map((c) => ({
-          container: c,
-          data: allData.find((d) => d.deviceId === c.deviceId) || null,
-        }));
-
-        setContainers(list);
-        setAllDevicesData(results);
-        allDevicesRef.current = results;
-
-        if (list.length > 0) {
-          const first = list[0];
-          setSelectedContainer(first);
-          selectedContainerRef.current = first;
-          const firstData = allData.find((d) => d.deviceId === first.deviceId) || null;
-          if (firstData) {
-            setData(firstData);
-            if (firstData.timestamp) setLastUpdated(formatTime(firstData.timestamp));
-          }
-        }
-      } catch (err) {
-        console.error('[Dashboard fetchInitialData]', err.message);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    fetchInitialData();
-    return () => {
-      isMounted = false;
-    };
-  }, [isAdmin, isGuest]);
-
-  // Real-time Socket.IO
-  useEffect(() => {
-    if (!socket) return;
-    const handleNewData = (newRecord) => {
-      const current = selectedContainerRef.current;
-      if (current && newRecord.deviceId === current.deviceId) {
-        setData(newRecord);
-        setLastUpdated(formatTime(newRecord.timestamp));
-      }
-      setAllDevicesData((prev) => {
-        const idx = prev.findIndex((item) => item.container?.deviceId === newRecord.deviceId);
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = { ...updated[idx], data: newRecord };
-          return updated;
-        }
-        const matchedContainer = containers.find((c) => c.deviceId === newRecord.deviceId);
-        if (matchedContainer) {
-          return [...prev, { container: matchedContainer, data: newRecord }];
-        }
-        return prev;
-      });
-    };
-    const handleTripUpdate = () => {
-      api
-        .get('/schedules/active')
-        .then((res) => setActiveTrips(res.data?.data || []))
-        .catch(() => {});
-    };
-    socket.on('newDeviceData', handleNewData);
-    socket.on('schedule:updated', handleTripUpdate);
-    return () => {
-      socket.off('newDeviceData', handleNewData);
-      socket.off('schedule:updated', handleTripUpdate);
-    };
-  }, [socket, containers]);
 
   const getUserLocation = () =>
     new Promise((resolve, reject) => {
@@ -270,8 +230,7 @@ const DashboardPage = () => {
     if (!container) return;
     const d = allDevicesRef.current.find((v) => v.container?._id === container._id)?.data;
     if (d?.latitude && d?.longitude) {
-      setSelectedContainer(container);
-      selectedContainerRef.current = container;
+      setSelectedContainerId(container._id);
       setFlyTo([d.latitude, d.longitude]);
       setRouteCoords(null);
       setRouteInfo(null);
@@ -296,8 +255,7 @@ const DashboardPage = () => {
             toast('Chưa có GPS trình duyệt — đang định tuyến từ điểm tham chiếu', { icon: 'ℹ️' });
           }
         }
-        setSelectedContainer(container);
-        selectedContainerRef.current = container;
+        setSelectedContainerId(container._id);
         const url = `https://router.project-osrm.org/route/v1/driving/${origin[1]},${origin[0]};${d.longitude},${d.latitude}?overview=full&geometries=geojson&steps=true`;
         const response = await fetch(url);
         const result = await response.json();

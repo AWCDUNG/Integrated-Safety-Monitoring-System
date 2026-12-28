@@ -1240,3 +1240,122 @@ describe('18. Điểm cảnh báo sự cố giao thông trên tuyến (roadHazar
     }
   });
 });
+
+describe('19. Kiểm định đầu vào chuẩn Zod v4 (validateSchema & apiSchemas)', () => {
+  const { validateBody, validateQuery } = require('../src/middlewares/validateSchema');
+  const {
+    registerSchema,
+    createRoadHazardSchema,
+    deviceHistoryQuerySchema,
+  } = require('../src/schemas/apiSchemas');
+
+  it('validateBody từ chối payload sai định dạng với 400 VALIDATION_ERROR và chuẩn hóa dữ liệu hợp lệ', () => {
+    const mw = validateBody(registerSchema);
+
+    let nextCalled = false;
+    const badRes = createMockRes();
+    mw({ body: { name: 'A', email: 'not-an-email', password: '123', otp: '12345678' } }, badRes, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, false);
+    assert.equal(badRes.statusCode, 400);
+    assert.equal(badRes.body.code, 'VALIDATION_ERROR');
+    assert.ok(Array.isArray(badRes.body.errors) && badRes.body.errors.length >= 1);
+
+    const req = { body: { name: '  Nguyễn An  ', email: '  AN@EXAMPLE.COM ', password: 'Password@123', otp: '12345678' } };
+    const okRes = createMockRes();
+    mw(req, okRes, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, true);
+    assert.equal(req.body.name, 'Nguyễn An');
+    assert.equal(req.body.email, 'an@example.com');
+  });
+
+  it('createRoadHazardSchema chặn tọa độ (0, 0) và tự ép kiểu số tọa độ hợp lệ', () => {
+    const mw = validateBody(createRoadHazardSchema);
+    const badRes = createMockRes();
+    let passed = false;
+    mw({ body: { latitude: 0, longitude: 0 } }, badRes, () => { passed = true; });
+    assert.equal(passed, false);
+    assert.equal(badRes.statusCode, 400);
+
+    const req = { body: { category: 'accident', latitude: '10.848', longitude: '106.772', durationHours: '4' } };
+    mw(req, createMockRes(), () => { passed = true; });
+    assert.equal(passed, true);
+    assert.equal(req.body.latitude, 10.848);
+    assert.equal(req.body.longitude, 106.772);
+    assert.equal(req.body.durationHours, 4);
+  });
+
+  it('deviceHistoryQuerySchema kiểm soát fields preset và giới hạn limit', () => {
+    const mw = validateQuery(deviceHistoryQuerySchema);
+    const badRes = createMockRes();
+    let passed = false;
+    mw({ query: { deviceId: 'EEE01', fields: 'invalid_preset' } }, badRes, () => { passed = true; });
+    assert.equal(passed, false);
+    assert.equal(badRes.statusCode, 400);
+
+    const req = { query: { deviceId: 'EEE01', fields: 'gps', limit: '500' } };
+    mw(req, createMockRes(), () => { passed = true; });
+    assert.equal(passed, true);
+    assert.equal(req.validatedQuery.fields, 'gps');
+    assert.equal(req.validatedQuery.limit, 500);
+  });
+});
+
+describe('20. Đặc tả OpenAPI 3.1, Scalar Docs & Telemetry fields projection', () => {
+  const { buildOpenApiSpec } = require('../src/docs/openapi');
+
+  it('buildOpenApiSpec sinh đặc tả OpenAPI 3.1.0 đầy đủ securitySchemes và các nhánh API cốt lõi', () => {
+    const spec = buildOpenApiSpec('/');
+    assert.equal(spec.openapi, '3.1.0');
+    assert.ok(spec.components.securitySchemes.BearerAuth);
+    assert.ok(spec.components.securitySchemes.DeviceApiKey);
+    assert.ok(spec.paths['/api/health']);
+    assert.ok(spec.paths['/api/auth/login']);
+    assert.ok(spec.paths['/api/device-data']);
+    assert.ok(spec.paths['/api/device-data/history']);
+    assert.ok(spec.paths['/api/road-hazards']);
+  });
+
+  it('getHistoryData với fields=gps chỉ trả các trường GPS tinh gọn và bỏ bớt trường khí/nhiệt độ', async () => {
+    const origFind = DeviceData.find;
+    const origExists = Container.exists;
+
+    let selectedProjection = null;
+    DeviceData.find = () => ({
+      sort: () => ({
+        limit: () => ({
+          select: (proj) => {
+            selectedProjection = proj;
+            return { lean: async () => [] };
+          },
+          lean: async () => [],
+        }),
+      }),
+    });
+    Container.exists = async () => ({ _id: 'c2' });
+
+    try {
+      const res = createMockRes();
+      await deviceDataCtrl.getHistoryData(
+        {
+          user: { id: 'admin1', roleName: 'Admin' },
+          query: { deviceId: 'EEE02', fields: 'gps', limit: '5' },
+        },
+        res
+      );
+      assert.equal(res.statusCode, 200);
+      assert.ok(selectedProjection && selectedProjection.includes('latitude') && !selectedProjection.includes('lpgGas'));
+      assert.equal(res.body.data.length, 5);
+      const first = res.body.data[0];
+      assert.ok('latitude' in first && 'longitude' in first && 'speed' in first && 'timestamp' in first);
+      assert.equal('lpgGas' in first, false);
+      assert.equal('temperatureIndoor' in first, false);
+    } finally {
+      DeviceData.find = origFind;
+      Container.exists = origExists;
+    }
+  });
+});

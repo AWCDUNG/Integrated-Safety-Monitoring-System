@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import api, { getErrorMessage } from '../../services/api';
 import PageHeader from '../../components/ui/PageHeader';
 import StatusBadge from '../../components/ui/StatusBadge';
+import DataTable from '../../components/ui/DataTable';
 import { Package, Plus, Pencil, Trash2, Search, UserPlus, UserMinus, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { invalidateContainersCache } from '../../hooks/useSensorData';
@@ -98,12 +99,12 @@ const ContainersPage = () => {
     });
   }, [containers, search, statusFilter]);
 
-  const openCreateModal = () => {
+  const openCreateModal = useCallback(() => {
     setForm(EMPTY_FORM);
     setFormModal({ mode: 'create' });
-  };
+  }, []);
 
-  const openEditModal = (c) => {
+  const openEditModal = useCallback((c) => {
     setForm({
       code: c.code || '',
       name: c.name || '',
@@ -113,7 +114,107 @@ const ContainersPage = () => {
       status: c.status || 'active',
     });
     setFormModal({ mode: 'edit', id: c._id });
-  };
+  }, []);
+
+  const tableColumns = useMemo(() => {
+    const cols = [
+      {
+        accessorKey: 'code',
+        header: 'Mã xe',
+        cell: ({ row }) => (
+          <span className="text-sm text-blue-700 font-semibold">{row.original.code}</span>
+        ),
+      },
+      {
+        accessorKey: 'name',
+        header: 'Tên',
+        cell: ({ row }) => (
+          <span className="text-sm text-slate-700">{row.original.name || '—'}</span>
+        ),
+      },
+      {
+        accessorKey: 'deviceId',
+        header: 'Device ID',
+        cell: ({ row }) => (
+          <span className="text-xs text-slate-500 font-mono">{row.original.deviceId}</span>
+        ),
+      },
+      {
+        accessorKey: 'licensePlate',
+        header: 'Biển số',
+        cell: ({ row }) => (
+          <span className="text-sm text-amber-600 font-medium">{row.original.licensePlate || '—'}</span>
+        ),
+      },
+      {
+        id: 'driverName',
+        accessorFn: (row) => row.assignedDriver?.name || '',
+        header: 'Tài xế',
+        cell: ({ row }) => {
+          const d = row.original.assignedDriver;
+          return d ? (
+            <div>
+              <div className="text-sm text-slate-800 font-medium">{d.name}</div>
+              <div className="text-xs text-slate-400">{d.email}</div>
+            </div>
+          ) : (
+            <span className="text-sm text-slate-400 italic">Chưa gán</span>
+          );
+        },
+      },
+      {
+        accessorKey: 'status',
+        header: 'Trạng thái',
+        cell: ({ row }) => <StatusBadge value={row.original.status} />,
+      },
+    ];
+
+    if (admin) {
+      cols.push({
+        id: 'actions',
+        header: 'Thao tác',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {c.assignedDriver ? (
+                <button
+                  onClick={() => setConfirmModal({ type: 'unassign', container: c })}
+                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors font-medium cursor-pointer"
+                >
+                  <UserMinus className="size-3.5" /> Gỡ tài xế
+                </button>
+              ) : (
+                <button
+                  onClick={() => { setAssigningId(c._id); setSelectedDriverId(''); }}
+                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors font-medium cursor-pointer"
+                >
+                  <UserPlus className="size-3.5" /> Gán tài xế
+                </button>
+              )}
+              <button
+                onClick={() => openEditModal(c)}
+                title="Chỉnh sửa thông tin"
+                className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors font-medium cursor-pointer"
+              >
+                <Pencil className="size-3.5" /> Sửa
+              </button>
+              <button
+                onClick={() => setConfirmModal({ type: 'delete', container: c })}
+                title="Xóa container"
+                className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors font-medium cursor-pointer"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          );
+        },
+      });
+    }
+
+    return cols;
+  }, [admin, openEditModal]);
 
   const handleSaveContainer = async (e) => {
     e.preventDefault();
@@ -231,89 +332,15 @@ const ContainersPage = () => {
         </div>
       </div>
 
-      {/* Bảng danh sách */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/60">
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Mã xe</th>
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Tên</th>
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Device ID</th>
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Biển số</th>
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Tài xế</th>
-                <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Trạng thái</th>
-                {admin && (
-                  <th className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3">Thao tác</th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((c) => (
-                <tr key={c._id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 text-sm text-blue-700 font-semibold">{c.code}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{c.name || '—'}</td>
-                  <td className="px-4 py-3 text-xs text-slate-500 font-mono">{c.deviceId}</td>
-                  <td className="px-4 py-3 text-sm text-amber-600 font-medium">{c.licensePlate || '—'}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">
-                    {c.assignedDriver ? (
-                      <div>
-                        <div className="text-slate-800 font-medium">{c.assignedDriver.name}</div>
-                        <div className="text-xs text-slate-400">{c.assignedDriver.email}</div>
-                      </div>
-                    ) : (
-                      <span className="text-slate-400 italic">Chưa gán</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3"><StatusBadge value={c.status} /></td>
-                  {admin && (
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {c.assignedDriver ? (
-                          <button
-                            onClick={() => setConfirmModal({ type: 'unassign', container: c })}
-                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors font-medium"
-                          >
-                            <UserMinus className="size-3.5" /> Gỡ tài xế
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => { setAssigningId(c._id); setSelectedDriverId(''); }}
-                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors font-medium"
-                          >
-                            <UserPlus className="size-3.5" /> Gán tài xế
-                          </button>
-                        )}
-                        <button
-                          onClick={() => openEditModal(c)}
-                          title="Chỉnh sửa thông tin"
-                          className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors font-medium"
-                        >
-                          <Pencil className="size-3.5" /> Sửa
-                        </button>
-                        <button
-                          onClick={() => setConfirmModal({ type: 'delete', container: c })}
-                          title="Xóa container"
-                          className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors font-medium"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  )}
-                </tr>
-              ))}
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={admin ? 7 : 6} className="px-4 py-10 text-center text-sm text-slate-400">
-                    Không tìm thấy container nào phù hợp.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Bảng danh sách (TanStack Table v9: sắp xếp cột & phân trang) */}
+      <DataTable
+        data={filtered}
+        columns={tableColumns}
+        defaultSorting={[{ id: 'code', desc: false }]}
+        defaultPageSize={10}
+        getRowId={(row) => row._id}
+        emptyText="Không tìm thấy container nào phù hợp."
+      />
 
       {/* Modal gán tài xế */}
       {assigningId && (

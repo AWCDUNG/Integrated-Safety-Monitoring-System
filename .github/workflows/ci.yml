@@ -227,16 +227,22 @@ jobs:
           docker compose --profile local-db logs backend | grep -q 'socket_redis_adapter_attached'
           echo "✅ Prometheus /api/metrics & /api/uploads guard, Pino JSON logs & Socket.IO Redis Adapter verified!"
 
+          OPENAPI_JSON=$(curl -fksS "https://127.0.0.1:${HTTPS_PORT}/api/openapi.json")
+          echo "$OPENAPI_JSON" | grep -q '"openapi":"3.1.0"'
+          DOCS_HTML=$(curl -fksS "https://127.0.0.1:${HTTPS_PORT}/api/docs")
+          echo "$DOCS_HTML" | grep -q '@scalar/api-reference'
+          echo "✅ OpenAPI 3.1 (/api/openapi.json) & Scalar UI (/api/docs) verified!"
+
           {
             echo "## 🚀 Báo Cáo Kết Quả CI/CD Tự Động — Integrated Safety Monitoring System"
             echo ""
             echo "| Hạng mục kiểm tra | Trạng thái | Ghi chú chi tiết |"
             echo "|---|---|---|"
             echo "| **1. Quét lộ lọt khóa bí mật** | ✅ PASS | Không phát hiện \`.env\`, \`secrets.h\`, \`*.pem\` trong Git |"
-            echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 lỗ hổng + 36/36 bài test (\`node:test\`) |"
-            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 23/23 Vitest + Vite 8 |"
+            echo "| **2. Kiểm thử & Bảo mật Backend** | ✅ PASS | \`npm audit\` 0 high + 41/41 bài test (\`node:test\`, Zod v4, OpenAPI 3.1/Scalar) |"
+            echo "| **3. Kiểm tra, Vitest & Build Web** | ✅ PASS | \`npm audit\` 0 lỗ hổng + ESLint \`0 errors\` + 28/28 Vitest + Vite 8 (TanStack Query/Table, Zustand, ECharts 6) |"
             echo "| **4. Kiểm tra Mobile App** | ✅ PASS | Cấu hình Expo & cây mã nguồn hợp lệ |"
-            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` (host \`:${HTTP_PORT}/:${HTTPS_PORT}\`) + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
+            echo "| **5. Docker Multi-Stage & Smoke Test** | ✅ PASS | NGINX \`:80/:443\` (host \`:${HTTP_PORT}/:${HTTPS_PORT}\`) + \`/api/openapi.json\` & \`/api/docs\` + \`/api/uploads\` & \`/api/metrics\` guard + Redis Adapter \`Healthy\` |"
             echo ""
             echo "### 🩺 Phản hồi thực tế từ \`GET https://127.0.0.1:${HTTPS_PORT}/api/health\` (qua NGINX TLS 1.3 Reverse Proxy)"
             echo "\`\`\`json"

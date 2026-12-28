@@ -1,54 +1,51 @@
 // src/hooks/useDeviceHistory.js
-// Lưu lịch sử mẫu cảm biến theo từng deviceId (không trộn dữ liệu giữa các xe)
-// Tự động nạp tối đa 60 mẫu gần nhất từ /api/device-data/history nếu cache trống
-import { useEffect } from 'react';
-import api from '@/services/api';
-import { useAuth } from '@/contexts/AuthContext';
-import { onResetPersistentState, usePersistentState } from './usePersistentState';
-
-const hydratedDevices = new Set();
-onResetPersistentState(() => hydratedDevices.clear());
+// Dùng chung 1 TanStack Query cache (/device-data/history?limit=60) cho cả 4 trang cảm biến
+// thay vì gọi lặp 4 lần riêng lẻ cho cùng một thiết bị.
+import { useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys, fetchDeviceHistory } from '@/lib/queryClient';
+import { usePersistentState } from './usePersistentState';
 
 export default function useDeviceHistory(namespace, deviceId, data, mapRecord, maxPoints = 120) {
-  const { user } = useAuth();
-  const userId = user?.id ?? 'anon';
-
   const keySuffix = deviceId || 'none';
   const [history, setHistory] = usePersistentState(`${namespace}:history:${keySuffix}`, []);
   const [paused, setPaused] = usePersistentState(`${namespace}:paused:${keySuffix}`, false);
 
-  const hKey = `${userId}:${namespace}:${deviceId}`;
+  const fetchLimit = Math.min(maxPoints, 60);
+  const validDevice = Boolean(deviceId && deviceId !== 'undefined');
 
-  // Tải lịch sử ban đầu từ MongoDB khi lần đầu mở xe này (khóa theo userId)
+  // Cache dùng chung theo deviceId (không nhân bản theo namespace) → 4 trang cảm biến chỉ gọi API 1 lần duy nhất
+  const historyQuery = useQuery({
+    queryKey: queryKeys.deviceHistory(deviceId, { limit: fetchLimit, fields: 'all' }),
+    queryFn: () => fetchDeviceHistory(deviceId, { limit: fetchLimit }),
+    enabled: validDevice,
+    staleTime: 45_000,
+  });
+
+  const hydratedPoints = useMemo(() => {
+    const rawRows = historyQuery.data;
+    if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
+    const sorted = [...rawRows].sort(
+      (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime()
+    );
+    const mapped = sorted.map(mapRecord).filter(Boolean);
+    return mapped.length ? mapped : null;
+  }, [historyQuery.data, mapRecord]);
+
+  // Nạp các điểm lịch sử từ TanStack Query vào mảng history cục bộ (tránh trùng timestamp)
   useEffect(() => {
-    if (!deviceId || deviceId === 'undefined') return;
-    if (hydratedDevices.has(hKey)) return;
-    hydratedDevices.add(hKey);
+    if (!hydratedPoints) return;
+    setHistory((prev) => {
+      const existingTs = new Set(prev.map((p) => p.t));
+      const fresh = hydratedPoints.filter((m) => !existingTs.has(m.t));
+      if (!fresh.length) return prev;
+      const merged = [...fresh, ...prev];
+      merged.sort((a, b) => a.t - b.t);
+      return merged.slice(-maxPoints);
+    });
+  }, [hydratedPoints, maxPoints, setHistory]);
 
-    let cancelled = false;
-    api.get('/device-data/history', { params: { deviceId, limit: Math.min(maxPoints, 60) } })
-      .then((res) => {
-        if (cancelled) return;
-        const rows = Array.isArray(res.data?.data) ? [...res.data.data] : [];
-        rows.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-        const mapped = rows.map(mapRecord).filter(Boolean);
-        if (!mapped.length) return;
-
-        setHistory((prev) => {
-          const existingTs = new Set(prev.map((p) => p.t));
-          const merged = [...mapped.filter((m) => !existingTs.has(m.t)), ...prev];
-          merged.sort((a, b) => a.t - b.t);
-          return merged.slice(-maxPoints);
-        });
-      })
-      .catch(() => {
-        hydratedDevices.delete(hKey);
-      });
-
-    return () => { cancelled = true; };
-  }, [hKey, deviceId, mapRecord, maxPoints, setHistory]);
-
-  // Ghi thêm điểm mới từ latest / Socket.IO
+  // Ghi thêm điểm mới từ Socket.IO / latest
   useEffect(() => {
     if (paused || !data || (deviceId && data.deviceId && data.deviceId !== deviceId)) return;
     const point = mapRecord(data);

@@ -1,6 +1,6 @@
 // src/pages/alerts/AlertsPage.jsx
 // Trung tâm Cảnh báo sự cố — Real-time Socket.IO + Lưu DB + Xác nhận xử lý
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
   Bell, AlertTriangle, CheckCircle2, Clock, Search, CheckCheck,
@@ -12,6 +12,7 @@ import { usePersistentState } from '../../hooks/usePersistentState';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import { beep } from '../../lib/beep';
 import PageHeader from '../../components/ui/PageHeader';
+import DataTable from '../../components/ui/DataTable';
 
 const STATUS_TABS = [
   { key: 'active', label: 'Chưa xử lý' },
@@ -123,10 +124,145 @@ const AlertsPage = () => {
     };
   }, [socket, alarmOn, statusFilter, severityFilter, deviceFilter, fetchAlertsAndSummary]);
 
-  const openActionModal = (alert, targetStatus) => {
+  const openActionModal = useCallback((alert, targetStatus) => {
     setNote(alert.note || '');
     setActionModal({ alert, targetStatus });
-  };
+  }, []);
+
+  const alertColumns = useMemo(
+    () => [
+      {
+        accessorKey: 'severity',
+        header: 'Mức độ',
+        cell: ({ row }) => {
+          const isCrit = row.original.severity === 'critical';
+          return (
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold border whitespace-nowrap ${
+                isCrit
+                  ? 'bg-rose-100 text-rose-800 border-rose-200'
+                  : 'bg-amber-100 text-amber-800 border-amber-200'
+              }`}
+            >
+              {isCrit ? '🚨 NGUY HIỂM' : '⚠️ CẢNH BÁO'}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'vehicle',
+        accessorFn: (row) => row.containerCode || row.deviceId || '',
+        header: 'Xe & Loại',
+        cell: ({ row }) => {
+          const a = row.original;
+          return (
+            <div className="space-y-1">
+              <span className="inline-block rounded-md bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700">
+                {a.containerCode || a.deviceId}
+              </span>
+              <div className="text-[11px] font-medium text-slate-600">
+                {TYPE_LABELS[a.type] || a.type}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'title',
+        header: 'Chi tiết sự cố',
+        cell: ({ row }) => {
+          const a = row.original;
+          return (
+            <div className="min-w-[260px] max-w-xl space-y-1">
+              <div className="text-sm font-bold text-slate-900">{a.title}</div>
+              <div className="text-xs text-slate-600 leading-relaxed">{a.message}</div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                {a.location?.lat && a.location?.lng && (
+                  <a
+                    href={`https://maps.google.com/?q=${a.location.lat},${a.location.lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-blue-600 hover:underline font-mono"
+                  >
+                    <MapPin className="size-3" />
+                    {a.location.lat.toFixed(5)}, {a.location.lng.toFixed(5)}
+                  </a>
+                )}
+                {a.acknowledgedBy && (
+                  <span>
+                    Tiếp nhận: <strong>{a.acknowledgedBy.name}</strong> ({fmtDate(a.acknowledgedAt)})
+                  </span>
+                )}
+                {a.resolvedBy && (
+                  <span>
+                    Hoàn tất: <strong>{a.resolvedBy.name}</strong> ({fmtDate(a.resolvedAt)})
+                  </span>
+                )}
+              </div>
+              {a.note && (
+                <div className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] text-slate-700">
+                  📝 Ghi chú: {a.note}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'status',
+        header: 'Trạng thái',
+        cell: ({ row }) => {
+          const st = STATUS_BADGES[row.original.status] || STATUS_BADGES.active;
+          return (
+            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${st.cls}`}>
+              {st.label}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'createdAt',
+        accessorFn: (row) => (row.createdAt ? new Date(row.createdAt).getTime() : 0),
+        header: 'Thời gian',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-slate-500 whitespace-nowrap">
+            {fmtDate(row.original.createdAt)}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: 'Thao tác',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const a = row.original;
+          return (
+            <div className="flex flex-wrap gap-1.5 whitespace-nowrap">
+              {a.status === 'active' && (
+                <button
+                  onClick={() => openActionModal(a, 'acknowledged')}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                >
+                  Tiếp nhận
+                </button>
+              )}
+              {a.status !== 'resolved' ? (
+                <button
+                  onClick={() => openActionModal(a, 'resolved')}
+                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
+                >
+                  Đã xử lý
+                </button>
+              ) : (
+                <span className="text-xs text-slate-400 italic">Hoàn tất</span>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [openActionModal]
+  );
 
   const handleConfirmStatus = async (e) => {
     e.preventDefault();
@@ -265,116 +401,34 @@ const AlertsPage = () => {
         </div>
       </div>
 
-      {/* Danh sách sự cố */}
-      <div className="space-y-3">
-        {loading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400 animate-pulse">
-            Đang tải lịch sử cảnh báo...
-          </div>
-        ) : alerts.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center">
-            <CheckCircle2 className="mx-auto mb-3 size-12 text-emerald-400" />
-            <h3 className="text-base font-semibold text-slate-700">Không có cảnh báo phù hợp</h3>
-            <p className="mt-1 text-sm text-slate-400">Hệ thống sẽ tự động ghi nhận ngay khi cảm biến vượt ngưỡng.</p>
-          </div>
-        ) : (
-          alerts.map((a) => {
-            const isCrit = a.severity === 'critical';
-            const st = STATUS_BADGES[a.status] || STATUS_BADGES.active;
-            return (
-              <div
-                key={a._id}
-                className={`rounded-2xl border bg-white p-4 shadow-xs transition-all ${
-                  a.status === 'active'
-                    ? isCrit
-                      ? 'border-rose-300 bg-rose-50/30'
-                      : 'border-amber-300 bg-amber-50/20'
-                    : 'border-slate-200'
-                }`}
-              >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
-                          isCrit
-                            ? 'bg-rose-100 text-rose-800 border-rose-200'
-                            : 'bg-amber-100 text-amber-800 border-amber-200'
-                        }`}
-                      >
-                        {isCrit ? '🚨 NGUY HIỂM' : '⚠️ CẢNH BÁO'}
-                      </span>
-                      <span className="rounded-md bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700">
-                        {a.containerCode || a.deviceId}
-                      </span>
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                        {TYPE_LABELS[a.type] || a.type}
-                      </span>
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${st.cls}`}>
-                        {st.label}
-                      </span>
-                      <span className="text-xs text-slate-400">{fmtDate(a.createdAt)}</span>
-                    </div>
-
-                    <h3 className="text-sm font-bold text-slate-900">{a.title}</h3>
-                    <p className="text-sm text-slate-600">{a.message}</p>
-
-                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-1">
-                      {a.location?.lat && a.location?.lng && (
-                        <a
-                          href={`https://maps.google.com/?q=${a.location.lat},${a.location.lng}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-blue-600 hover:underline"
-                        >
-                          <MapPin className="size-3.5" />
-                          {a.location.lat.toFixed(5)}, {a.location.lng.toFixed(5)}
-                        </a>
-                      )}
-                      {a.acknowledgedBy && (
-                        <span>
-                          Tiếp nhận: <strong>{a.acknowledgedBy.name}</strong> ({fmtDate(a.acknowledgedAt)})
-                        </span>
-                      )}
-                      {a.resolvedBy && (
-                        <span>
-                          Hoàn tất: <strong>{a.resolvedBy.name}</strong> ({fmtDate(a.resolvedAt)})
-                        </span>
-                      )}
-                    </div>
-
-                    {a.note && (
-                      <div className="mt-1 rounded-lg bg-slate-100 px-3 py-1.5 text-xs text-slate-700">
-                        📝 Ghi chú xử lý: {a.note}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Nút thao tác */}
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    {a.status === 'active' && (
-                      <button
-                        onClick={() => openActionModal(a, 'acknowledged')}
-                        className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                      >
-                        Tiếp nhận
-                      </button>
-                    )}
-                    {a.status !== 'resolved' && (
-                      <button
-                        onClick={() => openActionModal(a, 'resolved')}
-                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-xs"
-                      >
-                        Đánh dấu đã xử lý
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+      {/* Bảng sự cố (TanStack Table v9: sắp xếp cột & phân trang mượt) */}
+      {loading ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400 animate-pulse">
+          Đang tải lịch sử cảnh báo...
+        </div>
+      ) : (
+        <DataTable
+          data={alerts}
+          columns={alertColumns}
+          defaultSorting={[{ id: 'createdAt', desc: true }]}
+          defaultPageSize={10}
+          getRowId={(row) => row._id}
+          getRowClassName={(a) =>
+            a.status === 'active'
+              ? a.severity === 'critical'
+                ? 'bg-rose-50/35'
+                : 'bg-amber-50/25'
+              : ''
+          }
+          emptyState={
+            <div className="py-4">
+              <CheckCircle2 className="mx-auto mb-3 size-11 text-emerald-400" />
+              <h3 className="text-base font-semibold text-slate-700">Không có cảnh báo phù hợp</h3>
+              <p className="mt-1 text-sm text-slate-400">Hệ thống sẽ tự động ghi nhận ngay khi cảm biến vượt ngưỡng.</p>
+            </div>
+          }
+        />
+      )}
 
       {/* Modal cập nhật trạng thái & ghi chú */}
       {actionModal && (

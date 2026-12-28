@@ -91,7 +91,75 @@ function getVehicleStatus(d) {
   return level === 'unknown' ? 'ok' : level;
 }
 
-export default function DashboardMap({
+// Cô lập re-render từng marker xe trên bản đồ Leaflet: chỉ xe có gói tin mới hoặc đổi trạng thái chọn mới cập nhật
+const VehicleMarkerItem = memo(
+  ({
+    container: c,
+    data: d,
+    isSelected,
+    effectiveReportPickMode,
+    plannerPickMode,
+    onPickReport,
+    onMapPick,
+    onSelectContainer,
+    onRoute,
+    onChat,
+  }) => {
+    const status = getVehicleStatus(d);
+    const icon = createTruckIcon(status, isSelected);
+
+    return (
+      <>
+        {status === 'danger' && (
+          <Circle
+            center={[d.latitude, d.longitude]}
+            radius={200}
+            pathOptions={{
+              color: '#ef4444',
+              fillColor: '#ef4444',
+              fillOpacity: 0.12,
+              weight: 1.5,
+              dashArray: '4, 4',
+            }}
+          />
+        )}
+
+        <Marker
+          position={[d.latitude, d.longitude]}
+          icon={icon}
+          eventHandlers={{
+            click: (e) => {
+              if (effectiveReportPickMode) {
+                L.DomEvent.stopPropagation(e);
+                onPickReport(d.latitude, d.longitude);
+                return;
+              }
+              if (plannerPickMode) {
+                L.DomEvent.stopPropagation(e);
+                onMapPick(d.latitude, d.longitude);
+                return;
+              }
+              onSelectContainer(c);
+            },
+          }}
+        >
+          <Popup className="premium-popup">
+            <EnhancedPopup container={c} data={d} onRoute={onRoute} onChat={onChat} />
+          </Popup>
+        </Marker>
+      </>
+    );
+  },
+  (prev, next) =>
+    prev.container?._id === next.container?._id &&
+    prev.isSelected === next.isSelected &&
+    prev.effectiveReportPickMode === next.effectiveReportPickMode &&
+    prev.plannerPickMode === next.plannerPickMode &&
+    prev.data === next.data
+);
+VehicleMarkerItem.displayName = 'VehicleMarkerItem';
+
+const DashboardMap = memo(function DashboardMap({
   containers = [],
   mapCenter,
   flyTo,
@@ -156,6 +224,11 @@ export default function DashboardMap({
     if (!planner.pickMode) return;
     queueMicrotask(() => setReportPickMode(false));
   }, [planner.pickMode]);
+
+  const handlePickMarkerReport = useCallback((lat, lng) => {
+    setReportPickMode(false);
+    setPendingReportCoord({ lat, lng });
+  }, []);
 
   const toggleFullscreen = useCallback(() => setIsFullscreen((prev) => !prev), []);
 
@@ -633,50 +706,21 @@ export default function DashboardMap({
             const isSelected =
               selectedContainer?._id === c._id ||
               selectedContainer?.code === c.code;
-            const status = getVehicleStatus(d);
-            const icon = createTruckIcon(status, isSelected);
 
             return (
-              <React.Fragment key={c._id || c.code || c.id}>
-                {status === 'danger' && (
-                  <Circle
-                    center={[d.latitude, d.longitude]}
-                    radius={200}
-                    pathOptions={{
-                      color: '#ef4444',
-                      fillColor: '#ef4444',
-                      fillOpacity: 0.12,
-                      weight: 1.5,
-                      dashArray: '4, 4',
-                    }}
-                  />
-                )}
-
-                <Marker
-                  position={[d.latitude, d.longitude]}
-                  icon={icon}
-                  eventHandlers={{
-                    click: (e) => {
-                      if (effectiveReportPickMode) {
-                        L.DomEvent.stopPropagation(e);
-                        setReportPickMode(false);
-                        setPendingReportCoord({ lat: d.latitude, lng: d.longitude });
-                        return;
-                      }
-                      if (planner.pickMode) {
-                        L.DomEvent.stopPropagation(e);
-                        planner.handleMapPick(d.latitude, d.longitude);
-                        return;
-                      }
-                      setSelectedContainer(c);
-                    },
-                  }}
-                >
-                  <Popup className="premium-popup">
-                    <EnhancedPopup container={c} data={d} onRoute={handleRoute} onChat={handleChat} />
-                  </Popup>
-                </Marker>
-              </React.Fragment>
+              <VehicleMarkerItem
+                key={c._id || c.code || c.id}
+                container={c}
+                data={d}
+                isSelected={isSelected}
+                effectiveReportPickMode={effectiveReportPickMode}
+                plannerPickMode={planner.pickMode}
+                onPickReport={handlePickMarkerReport}
+                onMapPick={planner.handleMapPick}
+                onSelectContainer={setSelectedContainer}
+                onRoute={handleRoute}
+                onChat={handleChat}
+              />
             );
           })}
         </MapContainer>
@@ -689,7 +733,9 @@ export default function DashboardMap({
       />
     </section>
   );
-}
+});
+
+export default DashboardMap;
 
 function ToolbarButton({ icon, onClick, tooltip, active }) {
   return (
