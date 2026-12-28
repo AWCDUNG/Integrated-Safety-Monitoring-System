@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeSearchText, filterCommandItems } from '../src/lib/commandSearch';
 import { buildGaugeOption } from '../src/lib/gaugeOption';
+import { buildReportTrendOption } from '../src/lib/reportChartOption';
 
-describe('UI Polish — Command Palette & ECharts Telemetry Gauge', () => {
+describe('UI Polish — Command Palette, ECharts Gauges & Reports BI Chart', () => {
   it('normalizeSearchText & filterCommandItems tìm chính xác tiếng Việt có/không dấu', () => {
     expect(normalizeSearchText('Độ ẩm & Môi trường')).toBe('do am moi truong');
 
@@ -50,5 +51,20 @@ describe('UI Polish — Command Palette & ECharts Telemetry Gauge', () => {
     const empty = buildGaugeOption({ value: null, min: 0, max: 100, unit: '%' });
     expect(empty.series[1].progress.show).toBe(false);
     expect(empty.series[1].detail.formatter()).toContain('—');
+  });
+
+  it('buildReportTrendOption tách đúng cột Nguy hiểm/Cảnh báo và đường Chuyến xe', () => {
+    const opt = buildReportTrendOption(
+      [
+        { date: '2026-12-27', alerts: 5, critical: 2, trips: 3 },
+        { date: '2026-12-28', alerts: 1, critical: 1, trips: 4 },
+      ],
+      true
+    );
+    expect(opt.xAxis.data).toEqual(['12-27', '12-28']);
+    expect(opt.series.map((s) => s.name)).toEqual(['Nguy hiểm', 'Cảnh báo', 'Chuyến xe']);
+    expect(opt.series[0].data).toEqual([2, 1]);
+    expect(opt.series[1].data).toEqual([3, 0]);
+    expect(opt.series[2].data).toEqual([3, 4]);
   });
 });

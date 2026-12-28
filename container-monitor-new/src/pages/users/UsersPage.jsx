@@ -10,6 +10,7 @@ import api, { getErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import StatusBadge from '../../components/ui/StatusBadge';
 
 const ROLE_TABS = [
@@ -190,35 +191,53 @@ const UsersPage = () => {
         </button>
       </PageHeader>
 
-      {/* Thẻ KPI */}
+      {/* Thẻ KPI đồng bộ SummaryCard */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">TỔNG TÀI KHOẢN</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</div>
-        </div>
-        <div className="rounded-2xl border border-purple-200 bg-purple-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-purple-700">ADMIN CAO NHẤT</div>
-          <div className="mt-1 text-2xl font-bold text-purple-800">{stats.admins}</div>
-        </div>
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-emerald-700">TÀI XẾ (DRIVER)</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-800">{stats.drivers}</div>
-        </div>
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-blue-700">KHÁCH (GUEST)</div>
-          <div className="mt-1 text-2xl font-bold text-blue-800">{stats.guests}</div>
-        </div>
+        <SummaryCard
+          icon={Users}
+          tone="blue"
+          label="Tổng tài khoản"
+          value={stats.total}
+          active={roleFilter === 'all'}
+          onClick={() => setRoleFilter('all')}
+        />
+        <SummaryCard
+          icon={ShieldCheck}
+          tone="purple"
+          label="Admin cao nhất"
+          value={stats.admins}
+          active={roleFilter === 'Admin'}
+          onClick={() => setRoleFilter(roleFilter === 'Admin' ? 'all' : 'Admin')}
+        />
+        <SummaryCard
+          icon={KeyRound}
+          tone="emerald"
+          label="Tài xế (Driver)"
+          value={stats.drivers}
+          active={roleFilter === 'Driver'}
+          onClick={() => setRoleFilter(roleFilter === 'Driver' ? 'all' : 'Driver')}
+        />
+        <SummaryCard
+          icon={Eye}
+          tone="indigo"
+          label="Khách (Guest)"
+          value={stats.guests}
+          active={roleFilter === 'Guest'}
+          onClick={() => setRoleFilter(roleFilter === 'Guest' ? 'all' : 'Guest')}
+        />
       </div>
 
-      {/* Bộ lọc */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Bộ lọc đồng bộ Segmented Control */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {ROLE_TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => setRoleFilter(t.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                roleFilter === t.key ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                roleFilter === t.key
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {t.label}

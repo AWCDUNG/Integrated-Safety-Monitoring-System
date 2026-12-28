@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
-  Bell, AlertTriangle, CheckCircle2, Clock, Search, CheckCheck,
+  Bell, AlertTriangle, ShieldAlert, CheckCircle2, Clock, Search, CheckCheck,
   MapPin, Volume2, VolumeX, X, RefreshCw,
 } from 'lucide-react';
 import api, { getErrorMessage } from '../../services/api';
@@ -12,6 +12,7 @@ import { usePersistentState } from '../../hooks/usePersistentState';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import { beep } from '../../lib/beep';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import DataTable from '../../components/ui/DataTable';
 
 const STATUS_TABS = [
@@ -138,13 +139,14 @@ const AlertsPage = () => {
           const isCrit = row.original.severity === 'critical';
           return (
             <span
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold border whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border whitespace-nowrap ${
                 isCrit
-                  ? 'bg-rose-100 text-rose-800 border-rose-200'
-                  : 'bg-amber-100 text-amber-800 border-amber-200'
+                  ? 'bg-rose-50 text-rose-700 dark:text-rose-300 border-rose-200/80'
+                  : 'bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200/80'
               }`}
             >
-              {isCrit ? '🚨 NGUY HIỂM' : '⚠️ CẢNH BÁO'}
+              {isCrit ? <ShieldAlert className="size-3.5" /> : <AlertTriangle className="size-3.5" />}
+              {isCrit ? 'Nguy hiểm' : 'Cảnh báo'}
             </span>
           );
         },
@@ -315,43 +317,53 @@ const AlertsPage = () => {
         )}
       </PageHeader>
 
-      {/* Thẻ KPI tổng hợp */}
+      {/* Thẻ KPI tổng hợp đồng bộ SummaryCard */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-rose-700">
-            <span>CHƯA XỬ LÝ</span><Bell className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-rose-800">{summary.active}</div>
-        </div>
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-amber-700">
-            <span>NGUY HIỂM (ACTIVE)</span><AlertTriangle className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-amber-800">{summary.critical}</div>
-        </div>
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-blue-700">
-            <span>ĐÃ TIẾP NHẬN</span><Clock className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-blue-800">{summary.acknowledged}</div>
-        </div>
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-emerald-700">
-            <span>ĐÃ KHẮC PHỤC</span><CheckCircle2 className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-emerald-800">{summary.resolved}</div>
-        </div>
+        <SummaryCard
+          icon={Bell}
+          tone="rose"
+          label="Chưa xử lý"
+          value={summary.active}
+          active={statusFilter === 'active'}
+          onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
+        />
+        <SummaryCard
+          icon={ShieldAlert}
+          tone="amber"
+          label="Mức nguy hiểm (Active)"
+          value={summary.critical}
+          active={severityFilter === 'critical'}
+          onClick={() => setSeverityFilter(severityFilter === 'critical' ? 'all' : 'critical')}
+        />
+        <SummaryCard
+          icon={Clock}
+          tone="blue"
+          label="Đã tiếp nhận"
+          value={summary.acknowledged}
+          active={statusFilter === 'acknowledged'}
+          onClick={() => setStatusFilter(statusFilter === 'acknowledged' ? 'all' : 'acknowledged')}
+        />
+        <SummaryCard
+          icon={CheckCircle2}
+          tone="emerald"
+          label="Đã khắc phục"
+          value={summary.resolved}
+          active={statusFilter === 'resolved'}
+          onClick={() => setStatusFilter(statusFilter === 'resolved' ? 'all' : 'resolved')}
+        />
       </div>
 
-      {/* Bộ lọc */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Bộ lọc đồng bộ Segmented Control */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {STATUS_TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => setStatusFilter(t.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                statusFilter === t.key ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                statusFilter === t.key
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {t.label}

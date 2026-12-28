@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { invalidateContainersCache } from '../../hooks/useSensorData';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { toLocalDateInput } from '../../lib/date';
 
@@ -197,35 +198,53 @@ const DriversPage = () => {
     <div className="space-y-5">
       <PageHeader icon={<Truck />} title="Quản lý Tài xế" description="Hồ sơ GPLX, chứng chỉ hàng nguy hiểm, xe đang phụ trách & liên hệ nhanh" />
 
-      {/* Thẻ KPI */}
+      {/* Thẻ KPI đồng bộ SummaryCard */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">TỔNG TÀI XẾ</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</div>
-        </div>
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-emerald-700">ĐANG TRỰC TUYẾN</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-800">{stats.online}</div>
-        </div>
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-blue-700">ĐÃ GÁN XE</div>
-          <div className="mt-1 text-2xl font-bold text-blue-800">{stats.assigned} / {stats.total}</div>
-        </div>
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-amber-700">GIẤY TỜ SẮP HẾT HẠN</div>
-          <div className="mt-1 text-2xl font-bold text-amber-800">{stats.expiring}</div>
-        </div>
+        <SummaryCard
+          icon={Truck}
+          tone="blue"
+          label="Tổng tài xế"
+          value={stats.total}
+          active={filter === 'all'}
+          onClick={() => setFilter('all')}
+        />
+        <SummaryCard
+          icon={CheckCircle2}
+          tone="emerald"
+          label="Đang trực tuyến"
+          value={stats.online}
+          subtitle="Kết nối Socket.IO"
+        />
+        <SummaryCard
+          icon={FileBadge}
+          tone="indigo"
+          label="Đã gán phương tiện"
+          value={stats.assigned}
+          unit={`/ ${stats.total}`}
+          active={filter === 'assigned'}
+          onClick={() => setFilter(filter === 'assigned' ? 'all' : 'assigned')}
+        />
+        <SummaryCard
+          icon={ShieldAlert}
+          tone={stats.expiring > 0 ? 'amber' : 'slate'}
+          label="Giấy tờ sắp hết hạn"
+          value={stats.expiring}
+          active={filter === 'expiring'}
+          onClick={() => setFilter(filter === 'expiring' ? 'all' : 'expiring')}
+        />
       </div>
 
-      {/* Bộ lọc */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Bộ lọc đồng bộ Segmented Control */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                filter === f.key ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                filter === f.key
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {f.label}

@@ -13,6 +13,7 @@ import {
 import StatCard from '../../components/ui/StatCard';
 import SensorPage from '../../components/ui/SensorPage';
 import Trend from '../../components/ui/Trend';
+import TelemetryGauge from '../../components/ui/TelemetryGauge';
 import {
   AlarmToggleButton,
   SafetyBanner,
@@ -96,7 +97,7 @@ const agoStr = (t, now) => {
 const SecurityPage = () => {
   const sensor = useSensorData();
   const { data, selectedDevice } = sensor;
-  const { statusOf, hint } = useThresholds();
+  const { values: thresholdValues, statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
 
   const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
@@ -251,6 +252,8 @@ const SecurityPage = () => {
             unit="%"
             status={flameStatus}
             progress={pctOf(data?.flameIntensity, 100)}
+            warnAt={pctOf(thresholdValues.flameIntensity?.warning, 100)}
+            dangerAt={pctOf(thresholdValues.flameIntensity?.danger, 100)}
             subtitle={hint('flameIntensity')}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.flame} prev={prev?.flame} unit="%" upIsBad />}
@@ -289,65 +292,97 @@ const SecurityPage = () => {
             unit={!hasData || leak ? '' : 'lux'}
             status={lightStatus}
             progress={pctOf(data?.lightIntensity, 250)}
+            warnAt={pctOf(thresholdValues.lightIntensity?.warning, 250)}
+            dangerAt={pctOf(thresholdValues.lightIntensity?.danger, 250)}
             subtitle={hint('lightIntensity')}
             footerLabel="Biến thiên ánh sáng"
             footerRight={<Trend cur={last?.light} prev={prev?.light} unit="lux" upIsBad />}
           />
         </div>
 
-        {/* 3 Thẻ tổng hợp sự cố phiên */}
+        {/* 3 Thẻ khí cụ đo bức xạ lửa, ánh sáng cửa & tổng hợp sự cố phiên */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex items-center gap-4">
-            <div
-              className={`grid size-12 shrink-0 place-items-center rounded-2xl border ${
-                counts.flame
-                  ? 'border-rose-200 bg-rose-50 text-rose-600 dark:text-rose-400'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-600 dark:text-emerald-400'
-              }`}
-            >
-              <Flame className="size-5" />
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                <Flame className="size-4 text-rose-500" />
+                Đồng hồ bức xạ lửa
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">{counts.flame} sự cố</span>
             </div>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-500">Sự cố phát hiện lửa</div>
-              <div className="mt-0.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                {counts.flame} <span className="text-xs font-normal text-slate-400">lần</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">Gần nhất: {agoStr(counts.lastFlame, now)}</div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex items-center gap-4">
-            <div
-              className={`grid size-12 shrink-0 place-items-center rounded-2xl border ${
-                counts.leak
-                  ? 'border-amber-200 bg-amber-50 text-amber-600 dark:text-amber-400'
-                  : 'border-blue-200 bg-blue-50 text-blue-600 dark:text-blue-400'
-              }`}
-            >
-              <DoorOpen className="size-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-500">Sự cố rò sáng / mở cửa</div>
-              <div className="mt-0.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                {counts.leak} <span className="text-xs font-normal text-slate-400">lần</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">Gần nhất: {agoStr(counts.lastLeak, now)}</div>
+            <TelemetryGauge
+              value={typeof data?.flameIntensity === 'number' ? data.flameIntensity : null}
+              min={0}
+              max={100}
+              unit="% bức xạ"
+              warnAt={thresholdValues.flameIntensity?.warning ?? 30}
+              dangerAt={thresholdValues.flameIntensity?.danger ?? 60}
+              status={flameStatus}
+              ariaLabel="Đồng hồ đo cường độ bức xạ lửa"
+            />
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+              <span>Gần nhất: {agoStr(counts.lastFlame, now)}</span>
+              <span className="font-mono text-slate-400">
+                {thresholdValues.flameIntensity?.warning ?? 30}/{thresholdValues.flameIntensity?.danger ?? 60}%
+              </span>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex items-center gap-4">
-            <div className="grid size-12 shrink-0 place-items-center rounded-2xl border border-indigo-200 bg-indigo-50 text-indigo-600 dark:text-indigo-400">
-              <Activity className="size-5" />
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                <DoorOpen className="size-4 text-amber-500" />
+                Ánh sáng niêm phong cửa
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">{counts.leak} rò sáng</span>
             </div>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-500">Mẫu cảnh báo / tổng kiểm tra</div>
-              <div className="mt-0.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                {stats.flameSamples + stats.leakSamples}
-                <span className="text-sm font-normal text-slate-400"> / {history.length * 2}</span>
+            <TelemetryGauge
+              value={typeof data?.lightIntensity === 'number' ? data.lightIntensity : null}
+              min={0}
+              max={250}
+              decimals={0}
+              unit="lux"
+              warnAt={thresholdValues.lightIntensity?.warning ?? 50}
+              dangerAt={thresholdValues.lightIntensity?.danger ?? 200}
+              status={lightStatus}
+              ariaLabel="Đồng hồ đo ánh sáng trong thùng container"
+            />
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+              <span>Gần nhất: {agoStr(counts.lastLeak, now)}</span>
+              <span className="font-mono text-slate-400">
+                {thresholdValues.lightIntensity?.warning ?? 50}/{thresholdValues.lightIntensity?.danger ?? 200} lux
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                <Activity className="size-4 text-indigo-600 dark:text-indigo-400" />
+                Tổng hợp mẫu an ninh
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">{history.length} mẫu</span>
+            </div>
+
+            <div className="my-auto grid grid-cols-2 gap-3 py-3">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+                <div className="text-[11px] font-medium text-slate-500">Mẫu có lửa</div>
+                <div className={`mt-1 font-mono text-xl font-bold tabular-nums ${stats.flameSamples ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900'}`}>
+                  {stats.flameSamples}
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-slate-400">{counts.flame} đợt báo động</div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                Mẫu lửa: {stats.flameSamples} · Mẫu rò sáng: {stats.leakSamples}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+                <div className="text-[11px] font-medium text-slate-500">Mẫu rò sáng</div>
+                <div className={`mt-1 font-mono text-xl font-bold tabular-nums ${stats.leakSamples ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900'}`}>
+                  {stats.leakSamples}
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-slate-400">{counts.leak} lần mở cửa</div>
               </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+              Cảnh báo tích lũy: <strong className="font-mono text-slate-800">{stats.flameSamples + stats.leakSamples}</strong> / {history.length * 2} lượt kiểm tra.
             </div>
           </div>
         </div>

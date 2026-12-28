@@ -38,7 +38,7 @@ export default function DataTable({
   const endItem = Math.min(totalCount, (pageIndex + 1) * pageSize);
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
       <div className="overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
@@ -50,8 +50,8 @@ export default function DataTable({
                   return (
                     <th
                       key={header.id}
-                      className={`text-left text-xs font-semibold text-slate-500 uppercase tracking-wide px-4 py-3 select-none whitespace-nowrap ${
-                        canSort ? 'cursor-pointer hover:text-slate-800 transition-colors' : ''
+                      className={`text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider px-4 py-3 select-none whitespace-nowrap ${
+                        canSort ? 'cursor-pointer hover:text-slate-900 transition-colors' : ''
                       }`}
                       onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                     >
@@ -62,11 +62,11 @@ export default function DataTable({
                         {canSort && (
                           <span className="text-slate-400">
                             {sorted === 'asc' ? (
-                              <ArrowUp className="size-3.5 text-blue-600" />
+                              <ArrowUp className="size-3.5 text-blue-600 dark:text-blue-400" />
                             ) : sorted === 'desc' ? (
-                              <ArrowDown className="size-3.5 text-blue-600" />
+                              <ArrowDown className="size-3.5 text-blue-600 dark:text-blue-400" />
                             ) : (
-                              <ArrowUpDown className="size-3 opacity-60" />
+                              <ArrowUpDown className="size-3 opacity-55" />
                             )}
                           </span>
                         )}
@@ -77,17 +77,17 @@ export default function DataTable({
               </tr>
             ))}
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-slate-100">
             {rows.length > 0 ? (
               rows.map((row) => {
                 const extraCls = getRowClassName ? getRowClassName(row.original) : '';
                 return (
                   <tr
                     key={row.id}
-                    className={`border-b border-slate-100 hover:bg-slate-50/80 transition-colors ${extraCls}`}
+                    className={`hover:bg-slate-50/80 transition-colors ${extraCls}`}
                   >
                     {row.getAllCells().map((cell) => (
-                      <td key={cell.id} className="px-4 py-3 align-middle">
+                      <td key={cell.id} className="px-4 py-3.5 align-middle">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}
@@ -96,7 +96,7 @@ export default function DataTable({
               })
             ) : (
               <tr>
-                <td colSpan={Math.max(1, columns.length)} className="px-4 py-10 text-center text-sm text-slate-400">
+                <td colSpan={Math.max(1, columns.length)} className="px-4 py-12 text-center text-sm text-slate-400">
                   {emptyState || emptyText}
                 </td>
               </tr>
@@ -106,7 +106,7 @@ export default function DataTable({
       </div>
 
       {totalCount > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-slate-200 bg-slate-50/50 px-4 py-2.5 text-xs text-slate-600">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-600">
           <div className="flex items-center gap-3">
             <span>
               Hiển thị <strong className="font-mono text-slate-800">{startItem}–{endItem}</strong> /{' '}
@@ -116,7 +116,7 @@ export default function DataTable({
               aria-label="Số dòng mỗi trang"
               value={pageSize}
               onChange={(e) => table.setPageSize(Number(e.target.value))}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500 cursor-pointer"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500 cursor-pointer"
             >
               {PAGE_SIZES.map((n) => (
                 <option key={n} value={n}>
@@ -131,18 +131,18 @@ export default function DataTable({
               type="button"
               onClick={() => table.previousPage()}
               disabled={!table.getCanPreviousPage()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
               <ChevronLeft className="size-3.5" /> Trước
             </button>
-            <span className="px-2 font-mono text-xs font-semibold text-slate-700">
+            <span className="px-2 font-mono text-xs font-semibold text-slate-700 tabular-nums">
               {pageIndex + 1} / {pageCount}
             </span>
             <button
               type="button"
               onClick={() => table.nextPage()}
               disabled={!table.getCanNextPage()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
               Sau <ChevronRight className="size-3.5" />
             </button>

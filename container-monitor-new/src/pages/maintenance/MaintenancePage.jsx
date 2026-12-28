@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { invalidateContainersCache } from '../../hooks/useSensorData';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import { toLocalDateInput } from '../../lib/date';
 import {
   Wrench, Plus, Search, Play, CheckCircle2, XCircle, Pencil, Trash2,
@@ -265,62 +266,49 @@ export default function MaintenancePage() {
         </button>
       </PageHeader>
 
-      {/* KPI Cards */}
+      {/* KPI Cards đồng bộ SummaryCard */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-amber-700 uppercase">
-            <span>Đang thực hiện</span>
-            <Wrench className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{summary.inProgress}</div>
-          <p className="mt-1 text-xs text-slate-500">Xe tự động chuyển sang trạng thái Bảo trì</p>
-        </div>
-
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase">
-            <span>Đã lên lịch</span>
-            <Clock className="size-4" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{summary.scheduled}</span>
-            {summary.overdue > 0 && (
-              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                {summary.overdue} quá hạn
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-slate-500">Lịch chờ kỹ thuật viên xử lý</p>
-        </div>
-
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase">
-            <span>Đã hoàn thành</span>
-            <CheckCircle2 className="size-4" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{summary.completed}</span>
-            {summary.dueSoon > 0 && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-                {summary.dueSoon} sắp đến kỳ
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-slate-500">Phiếu đã nghiệm thu vận hành</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase">
-            <span>Tổng chi phí</span>
-            <DollarSign className="size-4 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{fmtCurrency(summary.totalCost)}</div>
-          <p className="mt-1 text-xs text-slate-500">Không tính các phiếu đã hủy</p>
-        </div>
+        <SummaryCard
+          icon={Wrench}
+          tone="amber"
+          label="Đang bảo trì"
+          value={summary.inProgress}
+          subtitle="Xe tự động chuyển sang Bảo trì"
+          active={filters.status === 'in_progress'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'in_progress' ? 'all' : 'in_progress' }))}
+        />
+        <SummaryCard
+          icon={Clock}
+          tone={summary.overdue > 0 ? 'rose' : 'blue'}
+          label="Đã lên lịch"
+          value={summary.scheduled}
+          unit={summary.overdue > 0 ? `(${summary.overdue} quá hạn)` : undefined}
+          subtitle="Lịch chờ kỹ thuật viên xử lý"
+          active={filters.status === 'scheduled'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'scheduled' ? 'all' : 'scheduled' }))}
+        />
+        <SummaryCard
+          icon={CheckCircle2}
+          tone="emerald"
+          label="Đã hoàn thành"
+          value={summary.completed}
+          unit={summary.dueSoon > 0 ? `(${summary.dueSoon} sắp đến kỳ)` : undefined}
+          subtitle="Phiếu đã nghiệm thu vận hành"
+          active={filters.status === 'completed'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'completed' ? 'all' : 'completed' }))}
+        />
+        <SummaryCard
+          icon={DollarSign}
+          tone="indigo"
+          label="Tổng chi phí bảo trì"
+          value={fmtCurrency(summary.totalCost)}
+          subtitle="Không tính các phiếu đã hủy"
+        />
       </div>
 
-      {/* Bộ lọc */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Bộ lọc đồng bộ Segmented Control */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {[
             { key: 'all', label: 'Tất cả' },
             { key: 'in_progress', label: 'Đang bảo trì' },
@@ -331,10 +319,10 @@ export default function MaintenancePage() {
             <button
               key={tab.key}
               onClick={() => setFilters((p) => ({ ...p, status: tab.key }))}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold border transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 filters.status === tab.key
-                  ? 'border-blue-600 bg-blue-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {tab.label}

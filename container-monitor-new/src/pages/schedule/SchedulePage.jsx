@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import useEscapeKey from '../../hooks/useEscapeKey';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import {
   Calendar, Plus, Search, MapPin, Navigation, Play, CheckCircle2,
   XCircle, Pencil, Trash2, Clock, Truck, AlertTriangle, X, RotateCw, Route,
@@ -350,45 +351,49 @@ export default function SchedulePage() {
         )}
       </PageHeader>
 
-      {/* KPI Cards */}
+      {/* KPI Cards đồng bộ SummaryCard */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase">
-            <span>Đang chạy</span>
-            <Truck className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{summary.inProgress}</div>
-          <p className="mt-1 text-xs text-slate-500">Chuyến xe đang trên lộ trình</p>
-        </div>
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase">
-            <span>Đã lên lịch</span>
-            <Clock className="size-4" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{summary.planned}</div>
-          <p className="mt-1 text-xs text-slate-500">Chờ giờ xuất phát</p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase">
-            <span>Hoàn thành</span>
-            <CheckCircle2 className="size-4 text-emerald-500" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{summary.completed}</div>
-          <p className="mt-1 text-xs text-slate-500">Chuyến giao nhận an toàn</p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase">
-            <span>Đã hủy</span>
-            <XCircle className="size-4 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{summary.cancelled}</div>
-          <p className="mt-1 text-xs text-slate-500">Lịch trình hủy bỏ</p>
-        </div>
+        <SummaryCard
+          icon={Truck}
+          tone="emerald"
+          label="Đang chạy"
+          value={summary.inProgress}
+          subtitle="Chuyến xe đang trên lộ trình"
+          active={filters.status === 'in_progress'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'in_progress' ? 'all' : 'in_progress' }))}
+        />
+        <SummaryCard
+          icon={Clock}
+          tone="blue"
+          label="Đã lên lịch"
+          value={summary.planned}
+          subtitle="Chờ giờ xuất phát"
+          active={filters.status === 'planned'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'planned' ? 'all' : 'planned' }))}
+        />
+        <SummaryCard
+          icon={CheckCircle2}
+          tone="indigo"
+          label="Hoàn thành"
+          value={summary.completed}
+          subtitle="Chuyến giao nhận an toàn"
+          active={filters.status === 'completed'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'completed' ? 'all' : 'completed' }))}
+        />
+        <SummaryCard
+          icon={XCircle}
+          tone="slate"
+          label="Đã hủy"
+          value={summary.cancelled}
+          subtitle="Lịch trình hủy bỏ"
+          active={filters.status === 'cancelled'}
+          onClick={() => setFilters((p) => ({ ...p, status: p.status === 'cancelled' ? 'all' : 'cancelled' }))}
+        />
       </div>
 
-      {/* Bộ lọc */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Bộ lọc đồng bộ Segmented Control */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {[
             { key: 'all', label: 'Tất cả' },
             { key: 'in_progress', label: 'Đang chạy' },
@@ -399,10 +404,10 @@ export default function SchedulePage() {
             <button
               key={tab.key}
               onClick={() => setFilters((p) => ({ ...p, status: tab.key }))}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 filters.status === tab.key
-                  ? 'border-blue-600 bg-blue-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {tab.label}

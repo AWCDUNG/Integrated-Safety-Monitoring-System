@@ -3,9 +3,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api, { getErrorMessage } from '../../services/api';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
 import StatusBadge from '../../components/ui/StatusBadge';
 import DataTable from '../../components/ui/DataTable';
-import { Package, Plus, Pencil, Trash2, Search, UserPlus, UserMinus, X } from 'lucide-react';
+import { Package, Plus, Pencil, Trash2, Search, UserPlus, UserMinus, X, CheckCircle2, Wrench, Users } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { invalidateContainersCache } from '../../hooks/useSensorData';
 import useEscapeKey from '../../hooks/useEscapeKey';
@@ -82,6 +83,7 @@ const ContainersPage = () => {
     active: containers.filter((c) => c.status === 'active').length,
     maintenance: containers.filter((c) => c.status === 'maintenance').length,
     inactive: containers.filter((c) => c.status === 'inactive').length,
+    assigned: containers.filter((c) => Boolean(c.assignedDriver)).length,
   }), [containers]);
 
   const filtered = useMemo(() => {
@@ -282,33 +284,72 @@ const ContainersPage = () => {
   const inputCls = 'w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/20';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <PageHeader
         icon={<Package />}
         title="Quản lý Xe chở hàng"
-        description={`Tổng cộng ${containers.length} xe chở hàng chất độc`}
+        description={`Đội xe ${containers.length} container vận chuyển hàng hóa đặc biệt`}
       >
         {admin && (
           <button
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 cursor-pointer"
           >
             <Plus className="size-4" /> Thêm Container
           </button>
         )}
       </PageHeader>
 
-      {/* Thanh tìm kiếm & lọc trạng thái */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Thẻ tổng quan đội xe */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          icon={Package}
+          tone="blue"
+          label="Tổng số Container"
+          value={counts.all}
+          unit="xe"
+          active={statusFilter === 'all'}
+          onClick={() => setStatusFilter('all')}
+        />
+        <SummaryCard
+          icon={CheckCircle2}
+          tone="emerald"
+          label="Đang hoạt động"
+          value={counts.active}
+          unit="xe"
+          active={statusFilter === 'active'}
+          onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
+        />
+        <SummaryCard
+          icon={Wrench}
+          tone="amber"
+          label="Đang bảo trì"
+          value={counts.maintenance}
+          unit="xe"
+          active={statusFilter === 'maintenance'}
+          onClick={() => setStatusFilter(statusFilter === 'maintenance' ? 'all' : 'maintenance')}
+        />
+        <SummaryCard
+          icon={Users}
+          tone="indigo"
+          label="Đã gán tài xế"
+          value={counts.assigned}
+          unit={`/ ${counts.all}`}
+          subtitle={`${counts.all - counts.assigned} xe chưa có tài xế`}
+        />
+      </div>
+
+      {/* Thanh tìm kiếm & lọc trạng thái đồng bộ */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {STATUS_FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setStatusFilter(f.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 statusFilter === f.key
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {f.label} ({counts[f.key]})

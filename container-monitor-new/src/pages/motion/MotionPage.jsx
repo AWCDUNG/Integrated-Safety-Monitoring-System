@@ -16,6 +16,7 @@ import {
 import StatCard from '../../components/ui/StatCard';
 import SensorPage from '../../components/ui/SensorPage';
 import Trend from '../../components/ui/Trend';
+import TelemetryGauge from '../../components/ui/TelemetryGauge';
 import {
   AlarmToggleButton,
   SafetyBanner,
@@ -174,7 +175,7 @@ const LevelGauge = ({ roll, pitch, trail = [] }) => {
 const MotionPage = () => {
   const sensor = useSensorData();
   const { data, selectedDevice } = sensor;
-  const { statusOf, hint } = useThresholds();
+  const { values: thresholdValues, statusOf, hint } = useThresholds();
   const devKey = selectedDevice || 'none';
 
   const hasData = Boolean(data && (!selectedDevice || !data.deviceId || data.deviceId === selectedDevice));
@@ -271,7 +272,6 @@ const MotionPage = () => {
   }, [history]);
 
   const speedMax = Math.max(120, stats.speed?.max ?? 0);
-  const speedPct = typeof data?.speed === 'number' ? Math.min(100, Math.max(0, (data.speed / speedMax) * 100)) : 0;
 
   const exportCsv = () => {
     const rows = [
@@ -329,6 +329,8 @@ const MotionPage = () => {
             unit="°"
             status={tiltStatus}
             progress={pctOf(data?.tiltAngle, 45)}
+            warnAt={pctOf(thresholdValues.tiltAngle?.warning, 45)}
+            dangerAt={pctOf(thresholdValues.tiltAngle?.danger, 45)}
             subtitle={hint('tiltAngle')}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.tilt} prev={prev?.tilt} unit="°" upIsBad />}
@@ -341,6 +343,8 @@ const MotionPage = () => {
             unit="km/h"
             status={speedStatus}
             progress={pctOf(data?.speed, 120)}
+            warnAt={pctOf(thresholdValues.speed?.warning, 120)}
+            dangerAt={pctOf(thresholdValues.speed?.danger, 120)}
             subtitle={hint('speed')}
             footerLabel="So với mẫu trước"
             footerRight={<Trend cur={last?.speed} prev={prev?.speed} unit="km/h" upIsBad />}
@@ -397,43 +401,31 @@ const MotionPage = () => {
             </div>
           </div>
 
-          {/* 2. Đồng hồ tốc độ tuyến tính */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <Gauge className="size-4 text-blue-600 dark:text-blue-400" />
-                  Giám sát tốc độ thực
-                </span>
-                <span className="font-mono text-[11px] text-slate-400">Max {speedMax.toFixed(0)} km/h</span>
-              </div>
-
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="font-mono text-4xl font-bold tracking-tight text-slate-900 tabular-nums">
-                  {fmt(data?.speed)}
-                </span>
-                <span className="text-sm font-semibold text-slate-400">km/h</span>
-              </div>
-
-              <div className="mt-4">
-                <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      data?.speed >= 80 ? 'bg-rose-500' : data?.speed >= 60 ? 'bg-amber-500' : 'bg-blue-600'
-                    }`}
-                    style={{ width: `${speedPct}%` }}
-                  />
-                </div>
-                <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-400">
-                  <span>0</span>
-                  <span>⚠ 60</span>
-                  <span>⛔ 80</span>
-                  <span>{speedMax.toFixed(0)} km/h</span>
-                </div>
-              </div>
+          {/* 2. Đồng hồ tốc độ bán nguyệt ECharts 6 */}
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                <Gauge className="size-4 text-blue-600 dark:text-blue-400" />
+                Đồng hồ tốc độ thực
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">Max {speedMax.toFixed(0)} km/h</span>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="my-1">
+              <TelemetryGauge
+                value={typeof data?.speed === 'number' ? data.speed : null}
+                min={0}
+                max={speedMax}
+                unit="km/h"
+                warnAt={thresholdValues.speed?.warning ?? 60}
+                dangerAt={thresholdValues.speed?.danger ?? 80}
+                status={speedStatus}
+                height={156}
+                ariaLabel="Đồng hồ đo tốc độ hành trình"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
                 <div className="text-[11px] text-slate-500">Vận tốc trung bình</div>
                 <div className="mt-0.5 font-mono text-base font-bold text-slate-800 tabular-nums">

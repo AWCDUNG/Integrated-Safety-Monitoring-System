@@ -63,40 +63,41 @@ const ProfilePage = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader icon={<User />} title="Hồ sơ cá nhân" description="Thông tin tài khoản và bảo mật mật khẩu" />
+    <div className="space-y-5">
+      <PageHeader icon={<User />} title="Hồ sơ cá nhân" description="Thông tin tài khoản, phương tiện phụ trách và bảo mật mật khẩu" />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 max-w-5xl">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Card Thông tin cá nhân */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-slate-200 flex items-center gap-4">
-            <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center text-white text-2xl font-bold shrink-0">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="h-1 w-full bg-blue-600" />
+          <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center gap-4">
+            <div className="grid size-14 shrink-0 place-items-center rounded-2xl bg-blue-600/10 text-blue-600 dark:text-blue-400 ring-1 ring-inset ring-blue-500/20 text-xl font-bold">
               {profile?.name?.charAt(0)?.toUpperCase() || '?'}
             </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900">{profile?.name}</h2>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 mt-1">
-                {ROLE_DISPLAY[profile?.role] || profile?.role}
-              </span>
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-slate-900 truncate">{profile?.name}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 dark:text-blue-300 border border-blue-200/80">
+                  <span className="size-1.5 rounded-full bg-blue-500" />
+                  {ROLE_DISPLAY[profile?.role] || profile?.role}
+                </span>
+                <StatusBadge value={profile?.isActive ? 'active' : 'inactive'} />
+              </div>
             </div>
           </div>
 
-          <div className="p-6 space-y-4">
+          <div className="p-5 sm:p-6 space-y-3.5">
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Email</span>
-              <span className="text-sm text-slate-800">{profile?.email}</span>
+              <span className="text-xs font-medium text-slate-500">Email đăng nhập</span>
+              <span className="font-mono text-xs font-semibold text-slate-800">{profile?.email}</span>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Vai trò</span>
-              <span className="text-sm text-slate-800">{ROLE_DISPLAY[profile?.role] || profile?.role}</span>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Trạng thái</span>
-              <StatusBadge value={profile?.isActive ? 'active' : 'inactive'} />
+              <span className="text-xs font-medium text-slate-500">Vai trò hệ thống</span>
+              <span className="text-xs font-semibold text-slate-800">{ROLE_DISPLAY[profile?.role] || profile?.role}</span>
             </div>
             <div className="flex justify-between items-center py-2">
-              <span className="text-sm text-slate-500">Ngày tạo</span>
-              <span className="text-sm text-slate-800">
+              <span className="text-xs font-medium text-slate-500">Ngày khởi tạo</span>
+              <span className="font-mono text-xs font-semibold text-slate-800">
                 {profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('vi-VN') : '—'}
               </span>
             </div>

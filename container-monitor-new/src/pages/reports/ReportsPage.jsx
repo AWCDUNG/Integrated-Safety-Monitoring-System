@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api, { getErrorMessage } from '../../services/api';
 import PageHeader from '../../components/ui/PageHeader';
+import SummaryCard from '../../components/ui/SummaryCard';
+import ReportTrendChart from '../../components/ui/ReportTrendChart';
 import { toLocalDateInput } from '../../lib/date';
 import {
   FileBarChart, Download, Printer, ShieldCheck, AlertTriangle,
@@ -30,118 +32,6 @@ const getPresetDates = (days) => {
   };
 };
 const fmtCurrency = (v) => `${Number(v || 0).toLocaleString('vi-VN')} đ`;
-
-function DailyTrendSvg({ series }) {
-  const [hoverIdx, setHoverIdx] = useState(null);
-  if (!series || series.length === 0) {
-    return <div className="py-12 text-center text-sm text-slate-400">Chưa có dữ liệu trong khoảng thời gian này</div>;
-  }
-
-  const W = 680;
-  const H = 220;
-  const PAD = { top: 20, right: 16, bottom: 32, left: 36 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
-  const maxVal = Math.max(4, ...series.map((d) => Math.max(d.alerts, d.trips)));
-  const stepX = plotW / series.length;
-  const barW = Math.max(6, Math.min(26, stepX * 0.52));
-
-  return (
-    <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-56 select-none">
-        {/* Horizontal grid */}
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const y = PAD.top + plotH * (1 - t);
-          const v = Math.round(maxVal * t);
-          return (
-            <g key={t}>
-              <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
-              <text x={PAD.left - 6} y={y + 3} textAnchor="end" fontSize="10" fill="#94a3b8">{v}</text>
-            </g>
-          );
-        })}
-
-        {/* Bars */}
-        {series.map((item, idx) => {
-          const cx = PAD.left + idx * stepX + stepX / 2;
-          const totalH = (item.alerts / maxVal) * plotH;
-          const critH = (item.critical / maxVal) * plotH;
-          const warnH = Math.max(0, totalH - critH);
-          const isHovered = hoverIdx === idx;
-          const showLabel = series.length <= 16 || idx % Math.ceil(series.length / 12) === 0 || idx === series.length - 1;
-
-          return (
-            <g
-              key={item.date}
-              onMouseEnter={() => setHoverIdx(idx)}
-              onMouseLeave={() => setHoverIdx(null)}
-              className="cursor-pointer"
-            >
-              {isHovered && (
-                <rect
-                  x={PAD.left + idx * stepX}
-                  y={PAD.top}
-                  width={stepX}
-                  height={plotH}
-                  fill="#eff6ff"
-                  rx={4}
-                />
-              )}
-              {/* Warning stacked top */}
-              {warnH > 0 && (
-                <rect
-                  x={cx - barW / 2}
-                  y={PAD.top + plotH - totalH}
-                  width={barW}
-                  height={warnH}
-                  fill="#f59e0b"
-                  rx={2}
-                />
-              )}
-              {/* Critical bottom */}
-              {critH > 0 && (
-                <rect
-                  x={cx - barW / 2}
-                  y={PAD.top + plotH - critH}
-                  width={barW}
-                  height={critH}
-                  fill="#ef4444"
-                  rx={2}
-                />
-              )}
-              {/* Trips dot */}
-              {item.trips > 0 && (
-                <circle
-                  cx={cx}
-                  cy={PAD.top + plotH - (item.trips / maxVal) * plotH}
-                  r={3.5}
-                  fill="#2563eb"
-                  stroke="#fff"
-                  strokeWidth={1.5}
-                />
-              )}
-              {showLabel && (
-                <text x={cx} y={H - 10} textAnchor="middle" fontSize="10" fill="#64748b">
-                  {item.date.slice(5)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-
-      {hoverIdx !== null && series[hoverIdx] && (
-        <div className="mt-1 flex items-center justify-center gap-4 text-xs text-slate-600">
-          <span className="font-semibold text-slate-900">📅 {series[hoverIdx].date}</span>
-          <span className="text-amber-600">Cảnh báo: <strong>{series[hoverIdx].alerts}</strong></span>
-          <span className="text-rose-600">Nguy hiểm: <strong>{series[hoverIdx].critical}</strong></span>
-          <span className="text-blue-600">Chuyến xe: <strong>{series[hoverIdx].trips}</strong></span>
-        </div>
-      )}
-    </div>
-  );
-}
 
 export default function ReportsPage() {
   const [rangeDays, setRangeDays] = useState(14);
@@ -269,42 +159,42 @@ export default function ReportsPage() {
       </div>
 
       {/* Thanh chọn kỳ báo cáo */}
-      <div className="no-print flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="no-print flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {[7, 14, 30, 60].map((d) => (
             <button
               key={d}
               onClick={() => applyPresetDays(d)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 rangeDays === d
-                  ? 'border-blue-600 bg-blue-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'bg-white text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {d} ngày gần đây
+              {d} ngày
             </button>
           ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <label className="text-slate-500">Từ:</label>
+          <label className="text-slate-500 font-medium">Từ:</label>
           <input
             type="date"
             value={from}
             onChange={(e) => { setRangeDays(null); setFrom(e.target.value); }}
-            className="rounded-xl border border-slate-200 px-3 py-1.5 text-slate-700 outline-none focus:border-blue-500"
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-700 outline-none focus:border-blue-500"
           />
-          <label className="text-slate-500">Đến:</label>
+          <label className="text-slate-500 font-medium">Đến:</label>
           <input
             type="date"
             value={to}
             onChange={(e) => { setRangeDays(null); setTo(e.target.value); }}
-            className="rounded-xl border border-slate-200 px-3 py-1.5 text-slate-700 outline-none focus:border-blue-500"
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-700 outline-none focus:border-blue-500"
           />
           <select
             value={deviceId}
             onChange={(e) => setDeviceId(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-slate-700 outline-none focus:border-blue-500"
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 outline-none focus:border-blue-500 cursor-pointer"
           >
             <option value="all">Toàn bộ đội xe</option>
             {containers.map((c) => (
@@ -318,79 +208,64 @@ export default function ReportsPage() {
         <div className="p-12 text-center text-slate-400 animate-pulse">Đang tổng hợp dữ liệu báo cáo...</div>
       ) : (
         <>
-          {/* 5 KPI chính */}
+          {/* 5 KPI chính đồng bộ SummaryCard */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase">
-                <span>Điểm an toàn</span>
-                <ShieldCheck className="size-4" />
-              </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900">{kpi.safetyScore ?? 100}/100</div>
-              <p className="mt-1 text-xs text-slate-500">Trung bình toàn đội xe</p>
-            </div>
-
-            <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-semibold text-rose-700 uppercase">
-                <span>Tổng sự cố</span>
-                <AlertTriangle className="size-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-slate-900">{kpi.totalAlerts || 0}</span>
-                <span className="text-xs font-semibold text-rose-600">{kpi.criticalAlerts || 0} nguy hiểm</span>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Tỉ lệ xử lý: {kpi.resolvedRate ?? 100}%</p>
-            </div>
-
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase">
-                <span>Phản hồi TB</span>
-                <Clock className="size-4" />
-              </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900">
-                {kpi.avgResponseMinutes !== null && kpi.avgResponseMinutes !== undefined ? `${kpi.avgResponseMinutes} p` : '—'}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Thời gian tiếp nhận sự cố</p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase">
-                <span>Vận chuyển</span>
-                <Truck className="size-4 text-blue-600" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-slate-900">{kpi.completedTrips || 0}</span>
-                <span className="text-xs text-slate-500">/ {kpi.totalTrips || 0} chuyến</span>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Quãng đường: {kpi.totalDistanceKm || 0} km</p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase">
-                <span>Bảo trì & Telemetry</span>
-                <Wrench className="size-4 text-amber-500" />
-              </div>
-              <div className="mt-2 text-xl font-bold text-slate-900">{fmtCurrency(kpi.maintenanceCost)}</div>
-              <p className="mt-1 text-xs text-slate-500">
-                {kpi.maintenanceCount || 0} phiếu · {(kpi.telemetrySamples || 0).toLocaleString('vi-VN')} gói IoT
-              </p>
-            </div>
+            <SummaryCard
+              icon={ShieldCheck}
+              tone="emerald"
+              label="Điểm an toàn"
+              value={kpi.safetyScore ?? 100}
+              unit="/100"
+              subtitle="Trung bình toàn đội xe"
+            />
+            <SummaryCard
+              icon={AlertTriangle}
+              tone={(kpi.criticalAlerts || 0) > 0 ? 'rose' : 'amber'}
+              label="Tổng sự cố"
+              value={kpi.totalAlerts || 0}
+              unit={kpi.criticalAlerts ? `(${kpi.criticalAlerts} cao)` : undefined}
+              subtitle={`Tỉ lệ xử lý: ${kpi.resolvedRate ?? 100}%`}
+            />
+            <SummaryCard
+              icon={Clock}
+              tone="blue"
+              label="Phản hồi trung bình"
+              value={kpi.avgResponseMinutes !== null && kpi.avgResponseMinutes !== undefined ? kpi.avgResponseMinutes : '—'}
+              unit={kpi.avgResponseMinutes !== null && kpi.avgResponseMinutes !== undefined ? 'phút' : undefined}
+              subtitle="Thời gian tiếp nhận sự cố"
+            />
+            <SummaryCard
+              icon={Truck}
+              tone="indigo"
+              label="Vận chuyển hoàn tất"
+              value={kpi.completedTrips || 0}
+              unit={`/ ${kpi.totalTrips || 0}`}
+              subtitle={`Quãng đường: ${kpi.totalDistanceKm || 0} km`}
+            />
+            <SummaryCard
+              icon={Wrench}
+              tone="amber"
+              label="Chi phí bảo trì"
+              value={fmtCurrency(kpi.maintenanceCost)}
+              subtitle={`${kpi.maintenanceCount || 0} phiếu · ${(kpi.telemetrySamples || 0).toLocaleString('vi-VN')} gói IoT`}
+            />
           </div>
 
-          {/* Biểu đồ xu hướng + Phân bố loại sự cố */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
+          {/* Biểu đồ xu hướng ECharts 6 + Phân bố loại sự cố */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs lg:col-span-2">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Diễn biến cảnh báo & chuyến hàng theo ngày</h3>
-                  <p className="text-xs text-slate-500">Cột cam/đỏ biểu thị sự cố, chấm xanh biểu thị số chuyến trong ngày</p>
+                  <h3 className="text-sm font-bold text-slate-900">Diễn biến cảnh báo & chuyến hàng theo ngày</h3>
+                  <p className="text-xs text-slate-500">Cột chồng biểu thị sự cố, đường xanh biểu thị số chuyến trong ngày</p>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] text-slate-600">
-                  <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-xs bg-amber-500 inline-block" /> Cảnh báo</span>
-                  <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-xs bg-rose-500 inline-block" /> Nguy hiểm</span>
-                  <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full bg-blue-600 inline-block" /> Chuyến xe</span>
+                <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500">
+                  <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-xs bg-amber-500 inline-block" /> Cảnh báo</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-xs bg-rose-500 inline-block" /> Nguy hiểm</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-blue-600 inline-block" /> Chuyến xe</span>
                 </div>
               </div>
-              <DailyTrendSvg series={report?.dailySeries || []} />
+              <ReportTrendChart series={report?.dailySeries || []} />
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
