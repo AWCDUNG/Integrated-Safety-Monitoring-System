@@ -1,0 +1,12 @@
+# ★ Chứa credentials (WiFi password, API key, MQTT credentials)
+secrets.h
+
+# Arduino/PlatformIO build
+.pio/
+build/
+.vscode/
+*.o
+*.elf
+*.hex
+*.bin
+

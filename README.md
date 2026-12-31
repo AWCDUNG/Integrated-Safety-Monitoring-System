@@ -98,7 +98,8 @@ Integrated-Safety-Monitoring-System/
 ├── backend/                     # Node.js 24 + Express 5 API, Socket.IO, Redis, MongoDB models, S3 backup & 41 tests
 ├── container-monitor-new/       # React 19 + Vite 8 Web Operations Center, NGINX TLS config & 30 Vitest tests
 ├── container-monitor-mobile/    # React Native (Expo) mobile companion app
-├── test_project/                # ESP32 C++ modular firmware for 7 hardware sensors
+├── test_project/                # ESP32 C++ firmware (stable baseline — 7 hardware sensors)
+├── final/                       # ESP32 C++ firmware (optimized 4G Keep-Alive, priority alerts & adaptive interval)
 ├── docs/                        # System architecture infographic
 ├── .github/workflows/           # CI (ci.yml), GHCR + EC2 CD (cd.yml), Daily S3 Backup (backup-s3.yml)
 ├── docker-compose.yml           # Local full-stack development & CI smoke-test stack
